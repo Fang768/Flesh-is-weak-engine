@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from .conditions import Condition, Context, parse_when
+from .conditions import Condition, ConditionError, Context, parse_when
 from .ops import OpError, Ops, RollResult, StepResult
 from .save import Save
 from .story import Story
@@ -43,6 +43,19 @@ WHEN_BATTLE_WON = "battle_won"
 WHEN_BATTLE_LOST = "battle_lost"
 WHENS = (WHEN_ALWAYS, WHEN_SUCCESS, WHEN_FAIL, WHEN_FIRST,
          WHEN_BATTLE_WON, WHEN_BATTLE_LOST)
+KNOWN_OPS = {"roll", "charge", "grant", "take", "move", "mark", "reveal",
+             "record", "battle"}
+REQUIRED_ARGS = {
+    "roll": ("skill", "dv"),
+    "charge": ("eb", "hp", "sp"),       # 至少一项，下面单独判断
+    "grant": ("item",),
+    "take": ("item",),
+    "move": ("to",),
+    "mark": ("kind", "id"),
+    "reveal": ("ref",),
+    "record": ("kind", "text"),
+    "battle": ("action",),
+}
 
 
 @dataclass(frozen=True)
@@ -108,6 +121,16 @@ def parse_step(spec: dict) -> Step:
     op = str(spec.get("op") or "").strip()
     if not op:
         raise ActionError("step 缺少 op：" + repr(spec))
+    if op not in KNOWN_OPS:
+        raise ActionError("不认识的 step op：" + op)
+    required = REQUIRED_ARGS[op]
+    if op == "charge":
+        if not any(spec.get(k) is not None for k in required):
+            raise ActionError("charge 至少要写 eb / hp / sp 中一项")
+    else:
+        missing = [k for k in required if spec.get(k) in (None, "")]
+        if missing:
+            raise ActionError(op + " 缺少参数：" + "、".join(missing))
     when = str(spec.get("when") or WHEN_ALWAYS).strip()
     if when not in WHENS:
         raise ActionError("when 只认 " + "/".join(WHENS) + "：" + when)
@@ -125,7 +148,10 @@ def parse_action(spec: dict) -> Action:
     if not steps:
         raise ActionError("Action " + aid + " 没有任何步骤")
     trigger = tuple(str(t) for t in (spec.get("trigger") or ()))
-    when = parse_when(spec.get("when")) if spec.get("when") else None
+    try:
+        when = parse_when(spec.get("when")) if spec.get("when") else None
+    except ConditionError as exc:
+        raise ActionError("Action " + aid + " 的 when 写错了：" + str(exc)) from exc
     _check_order(aid, steps)
     return Action(id=aid, label=str(spec.get("label") or aid), steps=steps,
                   when=when, trigger=trigger,
@@ -299,34 +325,153 @@ class Executor:
 
 
 def build_actions(story, scene) -> list:
-    """把一个场景的 exits / gates / clues / encounter 编译成 Action。
+    """把一个场景编译成 Action。
 
-    这样旧剧本（opera.json / demo.json）**一行不用改**就获得了
-    「可执行」能力；而新的复杂动作（一口价买票、翻衣柜）直接写在
-    剧本的 actions 段里，和这些并排出现。
+    * 三层结构：NPC topics → 对话动作；object actions → 数据动作。
+    * 旧扁平格式：exits / gates / clues / actions / encounter 继续兼容。
     """
     out: list = []
+    out.extend(_from_interactables(scene))
     out.extend(_from_exits(story, scene))
     out.extend(_from_gates(story, scene))
-    out.extend(_from_clues(story, scene))
-    out.extend(_from_encounter(story, scene))
+    # 已被 NPC 话题揭示的线索，不再生成独立的「调查线索」动作
+    referenced: set = set()
+    for it in getattr(scene, "interactables", ()) or ():
+        for t in getattr(it, "topics", ()) or ():
+            for r in t.reveals:
+                if isinstance(r, dict) and r.get("clue"):
+                    referenced.add(str(r["clue"]))
+    out.extend(_from_clues(story, scene, skip=referenced))
     out.extend(_from_script(story, scene))
+    out.extend(_from_encounter(story, scene))
+    seen: set = set()
+    for action in out:
+        if action.id in seen:
+            raise ActionError("本场动作 id 重复：" + action.id)
+        seen.add(action.id)
     return out
 
 
+def _from_interactables(scene) -> list:
+    """三层结构：npc.topics -> 对话动作；object.actions -> 数据动作。"""
+    out: list = []
+    for it in getattr(scene, "interactables", ()) or ():
+        if it.type == "npc":
+            for topic in it.topics:
+                out.append(_with_visibility(
+                    _topic_action(it, topic), it.visible_if))
+        elif it.type == "object":
+            for spec in it.actions:
+                out.append(_with_visibility(parse_action(spec), it.visible_if))
+    return out
+
+
+def _topic_action(it, topic) -> Action:
+    """一个 NPC 话题 -> roll（可选）+ reveal / mark + 自定义步骤。"""
+    steps: list = []
+    has_check = bool(topic.check)
+    if has_check:
+        steps.append({"op": "roll",
+                      "skill": str(topic.check.get("skill") or ""),
+                      "dv": int(topic.check.get("dv") or 0)})
+    cond = "success" if has_check else "always"
+    for r in topic.reveals:
+        if not isinstance(r, dict):
+            continue
+        if r.get("clue"):
+            steps.append({"op": "reveal", "ref": "clue:" + str(r["clue"]),
+                          "when": cond})
+            steps.append({"op": "mark", "kind": "clue", "id": str(r["clue"]),
+                          "when": cond})
+        elif r.get("ref"):
+            steps.append({"op": "reveal", "ref": str(r["ref"]), "when": cond})
+        elif r.get("text"):
+            steps.append({"op": "record", "kind": "note",
+                          "text": str(r["text"]), "when": cond})
+    for s in topic.sets:
+        if not isinstance(s, dict):
+            continue
+        talked = s.get("talked")
+        if isinstance(talked, dict):
+            steps.append({"op": "mark", "kind": "talked",
+                          "id": str(talked.get("npc") or ""),
+                          "topic": str(talked.get("topic") or ""),
+                          "when": cond})
+        elif s.get("flag"):
+            steps.append({"op": "mark", "kind": "flag", "id": str(s["flag"]),
+                          "when": cond})
+        elif s.get("clue"):
+            steps.append({"op": "mark", "kind": "clue", "id": str(s["clue"]),
+                          "when": cond})
+    for raw in topic.steps:
+        if isinstance(raw, dict):
+            steps.append(dict(raw))
+    return Action(
+        id="talk:" + it.id + ":" + topic.id,
+        label=topic.label or (it.label + "：" + topic.id),
+        steps=tuple(parse_step(s) for s in steps),
+        when=topic.when,
+        kind="talk",
+    )
+
+
 def _from_exits(story, scene) -> list:
-    """出口 -> move。条件原样搬到 Action.when 上。"""
+    """出口 -> 可选代价 / 原子步骤 / move。
+
+    出口仍由场景持有；``steps`` 只描述「走这条路要顺手做什么」，
+    例如交票。条件原样搬到 Action.when 上。
+    """
     out = []
+    seen_targets: dict = {}
     for edge in story.exits(scene.id):
-        steps = [{"op": "move", "to": edge.to}]
-        out.append(Action(
-            id="go:" + edge.to,
+        seen_targets[edge.to] = seen_targets.get(edge.to, 0) + 1
+        ordinal = seen_targets[edge.to]
+        action_id = "go:" + edge.to
+        if ordinal > 1:
+            action_id += "#" + str(ordinal)
+        steps = []
+        if edge.cost:
+            steps.append({"op": "charge", **dict(edge.cost)})
+        steps.extend(dict(s) for s in edge.steps)
+        steps.append({"op": "move", "to": edge.to})
+        action = Action(
+            id=action_id,
             label=edge.label or ("前往 " + _scene_name(story, edge.to)),
             steps=tuple(parse_step(s) for s in steps),
             when=edge.when,
             kind="exit",
-        ))
+        )
+        out.append(_with_visibility(action, edge.visible_if))
     return out
+
+
+def _with_visibility(action: Action, visible_if) -> Action:
+    """互动点不可见时，整组话题/动作都不进目录。"""
+    if visible_if is None:
+        return action
+    if action.when is None:
+        when = visible_if
+    else:
+        from .conditions import All
+
+        when = All((visible_if, action.when))
+    return Action(
+        id=action.id,
+        label=action.label,
+        steps=action.steps,
+        when=when,
+        trigger=action.trigger,
+        kind=action.kind,
+    )
+
+
+def _parse_visibility(spec, where: str):
+    if spec is None:
+        return None
+    try:
+        return parse_when(spec)
+    except ConditionError as exc:
+        raise ActionError(where + " 的 visible_if 写错了：" + str(exc)) from exc
 
 
 def _from_gates(story, scene) -> list:
@@ -350,20 +495,25 @@ def _from_gates(story, scene) -> list:
             steps.append({"op": "move", "to": nxt, "when": "success"})
         if fail and fail != scene.id:
             steps.append({"op": "move", "to": fail, "when": "fail"})
-        out.append(Action(
+        action = Action(
             id="gate:" + str(gate.get("id") or skills[0]),
             label=str(gate.get("label") or "")
             or (skills[0] + " DV" + str(dv)),
             steps=tuple(parse_step(s) for s in steps),
             kind="gate",
-        ))
+        )
+        visible_if = _parse_visibility(
+            gate.get("visible_if"), action.id)
+        out.append(_with_visibility(action, visible_if))
     return out
 
 
-def _from_clues(story, scene) -> list:
+def _from_clues(story, scene, *, skip=()) -> list:
     """线索 -> roll + mark(clue)[success] + reveal(clue)[success]。"""
     out = []
     for clue in scene.clues:
+        if clue.id in skip:
+            continue
         steps = []
         if clue.skill:
             steps.append({"op": "roll", "skill": clue.skill,
@@ -372,12 +522,14 @@ def _from_clues(story, scene) -> list:
                       "when": "success" if clue.skill else "always"})
         steps.append({"op": "reveal", "ref": "clue:" + clue.id,
                       "when": "success" if clue.skill else "always"})
-        out.append(Action(
+        action = Action(
             id="clue:" + clue.id,
             label="调查：" + (clue.skill or clue.id),
             steps=tuple(parse_step(s) for s in steps),
+            when=clue.when,
             kind="clue",
-        ))
+        )
+        out.append(_with_visibility(action, clue.visible_if))
     return out
 
 

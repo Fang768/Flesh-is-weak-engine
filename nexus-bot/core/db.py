@@ -141,8 +141,7 @@ CREATE TABLE IF NOT EXISTS characters (
     UNIQUE (group_id, owner_qq)
 );
 
--- 简易版（RED Easy Mode）的角色卡：字段结构与 V3 不同（有 LUCK/EMP，没有 STR/CON），
--- 所以单独一张表；包里存原始模板数据 + 玩家的改名，展示与判定都由 cyberpunk/easy.py 负责。
+-- 简易版（RED Easy Mode）角色卡表：Easy 线已退役，仅保留表结构兼容旧库数据。
 CREATE TABLE IF NOT EXISTS party_turns (
     group_id    TEXT PRIMARY KEY,
     order_json  TEXT NOT NULL DEFAULT '[]',

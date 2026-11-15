@@ -25,15 +25,12 @@ driver = nonebot.get_driver()
 driver.register_adapter(OneBotV11Adapter)
 driver.register_adapter(QQAdapter)
 
-# QQ 官方通道（plugins/qq_gateway）已经覆盖了闸门/建卡/回合，且命令名与下面三个
-# 旧 OneBot 插件重复（NoneBot 会 warn "Duplicated prefix rule"）。NapCat 那条线
-# 现在只是备用，所以默认不加载旧插件；需要回退时把 SKIP 清空即可。
-SKIP = {"gate", "character", "play"}
-
+# QQ 官方通道（plugins/qq_gateway）覆盖了闸门/建卡/回合；NapCat 备用插件
+# （gate/character/play）已随 RED 统一删除。这里加载 plugins/ 下所有在线插件。
 import pathlib
 
 for _dir in sorted(pathlib.Path("plugins").iterdir()):
-    if _dir.is_dir() and (_dir / "__init__.py").exists() and _dir.name not in SKIP:
+    if _dir.is_dir() and (_dir / "__init__.py").exists():
         nonebot.load_plugin(f"plugins.{_dir.name}")
 
 # 一次性启动任务（幂等）：给存量卡补发 RED 起始资金 500 EB。

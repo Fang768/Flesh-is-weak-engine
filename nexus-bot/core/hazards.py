@@ -71,39 +71,26 @@ class Hazard:
 # ---------------------------------------------------------------- 卡与 HP
 
 
-def _read(conn: sqlite3.Connection, group_id: str, owner_qq: str) -> tuple[str, dict] | None:
-    """返回 (存法, 卡)；存法是 "red" 或 "easy"。"""
+def _read(conn: sqlite3.Connection, group_id: str, owner_qq: str) -> dict | None:
+    """读取 RED 角色卡（stats + state）；没卡返回 None。"""
     row = conn.execute(
         "SELECT stats, state FROM characters WHERE group_id = ? AND owner_qq = ?",
         (str(group_id), str(owner_qq)),
     ).fetchone()
-    if row is not None:
-        card = {"stats": json.loads(row["stats"]), "state": json.loads(row["state"] or "{}")}
-        return "red", card
-
-    row = conn.execute(
-        "SELECT data FROM easy_cards WHERE group_id = ? AND owner_qq = ?",
-        (str(group_id), str(owner_qq)),
-    ).fetchone()
-    if row is not None:
-        return "easy", json.loads(row["data"])
-
-    return None
+    if row is None:
+        return None
+    return {"stats": json.loads(row["stats"]), "state": json.loads(row["state"] or "{}")}
 
 
-def _hp(card: dict, *, easy: bool) -> int:
-    """当前 HP；核心书卡没写过 state.hp 时按派生 HP 起算。"""
-    if easy:
-        return int(card.get("hp") or 0)
+def _hp(card: dict) -> int:
+    """当前 HP；没写过 state.hp 时按派生 HP 起算。"""
     state = card.get("state") or {}
     if state.get("hp") is None:
         return int(derived_stats(card.get("stats") or {}).hp)
     return int(state["hp"])
 
 
-def _max_hp(card: dict, *, easy: bool) -> int:
-    if easy:
-        return int(card.get("hp") or 0)
+def _max_hp(card: dict) -> int:
     state = card.get("state") or {}
     return int(state.get("max_hp") or derived_stats(card.get("stats") or {}).hp)
 
@@ -120,19 +107,12 @@ def _sp(card: dict) -> int:
     return int(state.get("sp") or armor_sp or card.get("sp") or 0)
 
 
-def _write(conn: sqlite3.Connection, group_id: str, owner_qq: str, kind: str, card: dict) -> None:
-    if kind == "easy":
-        conn.execute(
-            "UPDATE easy_cards SET data = ?, updated_at = datetime('now')"
-            " WHERE group_id = ? AND owner_qq = ?",
-            (json.dumps(card, ensure_ascii=False), str(group_id), str(owner_qq)),
-        )
-    else:
-        conn.execute(
-            "UPDATE characters SET state = ?, updated_at = datetime('now')"
-            " WHERE group_id = ? AND owner_qq = ?",
-            (json.dumps(card.get("state") or {}, ensure_ascii=False), str(group_id), str(owner_qq)),
-        )
+def _write(conn: sqlite3.Connection, group_id: str, owner_qq: str, card: dict) -> None:
+    conn.execute(
+        "UPDATE characters SET state = ?, updated_at = datetime('now')"
+        " WHERE group_id = ? AND owner_qq = ?",
+        (json.dumps(card.get("state") or {}, ensure_ascii=False), str(group_id), str(owner_qq)),
+    )
     conn.commit()
 
 
@@ -148,13 +128,11 @@ def _settle(
     roller: Roller,
     note: str = "",
 ) -> Hazard:
-    found = _read(conn, group_id, owner_qq)
-    if found is None:
+    card = _read(conn, group_id, owner_qq)
+    if card is None:
         raise HazardError("你还没有角色卡。先说「给我一个角色」。")
-    kind, card = found
-    easy = kind == "easy"
-    hp = _hp(card, easy=easy)
-    max_hp = _max_hp(card, easy=easy)
+    hp = _hp(card)
+    max_hp = _max_hp(card)
 
     raw = flat if flat is not None else roll_notation(roller, dice or "1D6")
     # 简易版没有 SP 概念时按 0 处理；核心书卡读 state.sp
@@ -164,14 +142,11 @@ def _settle(
         taken = max(0, raw - _sp(card))
 
     after = max(0, hp - taken)
-    if easy:
-        card["hp"] = after
-    else:
-        state = card.setdefault("state", {})
-        state["hp"] = after
-        if not state.get("max_hp"):
-            state["max_hp"] = hp or max_hp
-    _write(conn, group_id, owner_qq, kind, card)
+    state = card.setdefault("state", {})
+    state["hp"] = after
+    if not state.get("max_hp"):
+        state["max_hp"] = hp or max_hp
+    _write(conn, group_id, owner_qq, card)
     return Hazard(kind=kind_label, damage=taken, hp_before=hp, hp_after=after, note=note)
 
 
@@ -194,12 +169,11 @@ def fall(
     if meters <= 0:
         raise HazardError("高度要大于 0 米。")
     if meters >= FALL_DEATH_METERS:
-        found = _read(conn, group_id, owner_qq)
-        if found is None:
+        card = _read(conn, group_id, owner_qq)
+        if card is None:
             raise HazardError("你还没有角色卡。")
-        kind, card = found
-        hp = _hp(card, easy=kind == "easy")
-        hz = _settle_direct_death(conn, group_id, owner_qq, kind, card, hp)
+        hp = _hp(card)
+        hz = _settle_direct_death(conn, group_id, owner_qq, card, hp)
         return hz
 
     if meters < FALL_SERIOUS_METERS:
@@ -230,12 +204,9 @@ def fall(
     )
 
 
-def _settle_direct_death(conn, group_id, owner_qq, kind, card, hp) -> Hazard:
-    if kind == "easy":
-        card["hp"] = 0
-    else:
-        card.setdefault("state", {})["hp"] = 0
-    _write(conn, group_id, owner_qq, kind, card)
+def _settle_direct_death(conn, group_id, owner_qq, card, hp) -> Hazard:
+    card.setdefault("state", {})["hp"] = 0
+    _write(conn, group_id, owner_qq, card)
     return Hazard(kind="坠落", damage=hp, hp_before=hp, hp_after=0, note="这个高度不需要死亡豁免，当场死亡。")
 
 
@@ -252,10 +223,9 @@ def shock(conn, group_id, owner_qq, *, roller: Roller, turns: int = 1) -> Hazard
 
 
 def drown(conn, group_id, owner_qq, *, roller: Roller) -> Hazard:
-    found = _read(conn, group_id, owner_qq)
-    if found is None:
+    card = _read(conn, group_id, owner_qq)
+    if card is None:
         raise HazardError("你还没有角色卡。")
-    kind, card = found
     # 鳃（full.txt:10101-10105「能够在水下呼吸」）/ 独立供氧（:10112-10117）
     # 直接免溺水：先看免疫，再看屏息。
     source = immunity.is_immune(card, "溺水") or immunity.is_immune(card, "窒息")
@@ -301,9 +271,9 @@ def poison(conn, group_id, owner_qq, grade: str, *, roller: Roller, resisted: bo
     # 「约定」：鼻滤器免的是**毒气/废气**这类环境效果；书本给「中毒」检定的是
     # 折磨&药物耐受，毒物中和植入（:10140-10145）才是那条 +2，不是免疫。
     # 所以只有毒气档（吸入性）走免疫，注射/口服中毒仍要检定。
-    found = _read(conn, group_id, owner_qq)
-    if found is not None:
-        source = immunity.is_immune(found[1], "毒气")
+    card = _read(conn, group_id, owner_qq)
+    if card is not None:
+        source = immunity.is_immune(card, "毒气")
         if source:
             return Hazard(
                 kind=f"中毒（{key}）",
@@ -331,11 +301,10 @@ def poison(conn, group_id, owner_qq, grade: str, *, roller: Roller, resisted: bo
 
 
 def _hp_of(conn, group_id, owner_qq) -> int:
-    found = _read(conn, group_id, owner_qq)
-    if found is None:
+    card = _read(conn, group_id, owner_qq)
+    if card is None:
         raise HazardError("你还没有角色卡。")
-    kind, card = found
-    return _hp(card, easy=kind == "easy")
+    return _hp(card)
 
 
 # ---------------------------------------------------------------- 文本入口

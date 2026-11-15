@@ -12,27 +12,23 @@ def conn(monkeypatch):
     c.close()
 
 
-def test_fight_goes_through_encounter_text(conn, monkeypatch):
-    """自然语言「开打」必须走 turn_flow.encounter_text，不能直连 start_text。
-
-    直连的后果：遭遇按条件整段跳过时（a3.entry 零幸存者）不推进场景，
-    玩家永久卡在那个场景里。这里用替身函数钉住调用路径。
-    """
-    from core import turn_flow
+def test_fight_routes_to_combat_start_text(conn, monkeypatch):
+    """自然语言「开打」必须走 combat.start_text。"""
+    from core import combat
 
     calls = {}
 
-    def fake_encounter(group_id, arg, *, campaign_id=None, scene=""):
+    def fake_start(conn_, group_id, arg, *, campaign_id=None, scene=""):
         calls.update(group_id=group_id, arg=arg, campaign_id=campaign_id,
                      scene=scene)
         return "⚔ 开打：打手"
 
-    monkeypatch.setattr(turn_flow, "encounter_text", fake_encounter)
+    monkeypatch.setattr(combat, "start_text", fake_start)
 
     out = card_flow._plain_command("g", "u", "开打 打手 2")
 
     assert out == "⚔ 开打：打手"
-    assert calls.get("arg") == "打手 2", "参数没传到 encounter_text"
+    assert calls.get("arg") == "打手 2", "参数没传到 combat.start_text"
 
 
 def test_parse_check_plain():
@@ -62,22 +58,19 @@ def test_check_without_card(conn):
     assert "还没有卡" in card_flow.check("g", "u", "潜行")
 
 
-def test_easy_check_ties_succeed_under_red(conn):
+def test_check_ties_succeed_under_red(conn):
     """判定号统一按 RED：静态 DV 检定「达到即成功」，平局算过。
 
     书里「平局守方胜」（``full.txt:11583``、``:14699``）说的是**对抗检定**，
     由 ``checks.opposed`` 用 ``>`` 处理；静态 DV 检定按 ``:11659`` 的例子取
     「达到即成功」。两侧同一口径。
     """
-    from core import easy_roster
-    from cyberpunk import easy
+    from core import roster
 
-    tpl = easy.templates()[0]
-    easy_roster.save(conn, "g1", "u1", tpl)
-    card = easy_roster.get(conn, "g1", "u1")
-    skill = next(iter(card["skills"]))
-    stat = easy.skill_stat(skill) or "INT"
-    dv = int(card["stats"][stat]) + int(card["skills"][skill]) + 5  # natural=5 → 平局
+    card = roster.build(template="独狼", name="测试")
+    roster.save(conn, "g1", "u1", card)
+    skill = "潜行"
+    dv = int(card["stats"]["DEX"]) + int(card["skills"][skill]) + 5  # natural=5 → 平局
 
     assert card_flow.check("g1", "u1", skill, dv=dv, roller=ScriptedRoller([5])).startswith("✅")
     assert card_flow.check("g1", "u1", skill, dv=dv + 1, roller=ScriptedRoller([5])).startswith("❌")
@@ -85,10 +78,7 @@ def test_easy_check_ties_succeed_under_red(conn):
 
 def test_claim_needs_confirmation(conn):
     """认领是两段式：先看卡，说「确认」才落库。"""
-    from cyberpunk import easy
-
-    name = easy.names()[0]
-    preview = card_flow.claim("g2", "u2", name)
+    preview = card_flow.claim("g2", "u2", "独狼")
     assert "确认" in preview
     assert "你还没有卡" in card_flow.sheet("g2", "u2")
 
@@ -98,9 +88,7 @@ def test_claim_needs_confirmation(conn):
 
 
 def test_claim_can_be_cancelled(conn):
-    from cyberpunk import easy
-
-    card_flow.claim("g2", "u3", easy.names()[0])
+    card_flow.claim("g2", "u3", "独狼")
     assert card_flow.cancel_claim("g2", "u3") is not None
     assert card_flow.confirm_claim("g2", "u3") is None
     assert "你还没有卡" in card_flow.sheet("g2", "u3")
@@ -109,24 +97,20 @@ def test_claim_can_be_cancelled(conn):
 def test_claim_pending_expires(conn, monkeypatch):
     import time
 
-    from cyberpunk import easy
-
-    card_flow.claim("g2", "u4", easy.names()[0])
+    card_flow.claim("g2", "u4", "独狼")
     real = time.monotonic
     monkeypatch.setattr(time, "monotonic", lambda: real() + card_flow.CLAIM_TTL + 1)
     assert card_flow.pending_claim("g2", "u4") is None
 
 
 def test_claim_replaces_red_card(conn):
-    """领了简易版卡之后，「档案」必须显示新卡，不能还挂着旧的核心书卡。"""
-    from cyberpunk import easy
+    """认领新职业之后，「档案」必须显示新卡，不能还挂着旧卡。"""
     from core import roster
 
     roster.save(conn, "g2", "u5", roster.build(template="独狼", name="老卡"))
     assert "独狼" in card_flow.sheet("g2", "u5")
 
-    name = easy.names()[0]
-    card_flow.claim("g2", "u5", name)
+    card_flow.claim("g2", "u5", "技工")
     card_flow.confirm_claim("g2", "u5")
     shown = card_flow.sheet("g2", "u5")
     assert "老卡" not in shown
@@ -206,9 +190,7 @@ def test_looks_meta_is_anchored_at_sentence_start():
 
 def test_plain_have_card(conn):
     """「我有角色」不该惊动模型，直接弹卡。"""
-    from cyberpunk import easy
-
-    card_flow.claim("g4", "u9", easy.names()[0])
+    card_flow.claim("g4", "u9", "独狼")
     card_flow.confirm_claim("g4", "u9")
     for text in ("我有角色", "我的卡", "档案"):
         assert "生命" in (card_flow._plain_command("g4", "u9", text) or ""), text

@@ -16,13 +16,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
-from cyberpunk import cyber_bonus, perks as perks_mod
+from cyberpunk import cyber_bonus
 from cyberpunk.characters import Character as RulesCharacter
 from cyberpunk.damage import Armor
 from cyberpunk.names import normalize_template_skill, stats_en_to_zh, to_zh
 from cyberpunk.stats import STAT_MAX, STAT_MIN, STAT_ORDER, derived
 
-TEMPLATE_FILE = Path(__file__).resolve().parents[2] / "rules" / "red" / "data" / "templates.json"
+TEMPLATE_FILE = Path(__file__).resolve().parents[2] / "rules" / "red_core" / "data" / "templates.json"
 MAX_SWAPS = 3
 SKILL_MIN, SKILL_MAX = 1, 10
 
@@ -85,7 +85,6 @@ def build(
     concept: str = "",
     stat_swaps: list[list[str]] | None = None,
     skill_overrides: dict[str, int] | None = None,
-    perks: list[str] | None = None,
 ) -> Character:
     tpl = template_by_name(template)
     # RED 模板是「骰点 1–10 → 十项属性」的对照表，取第 1 行作默认值，
@@ -94,8 +93,6 @@ def build(
     stats = {k: int(base_stats[k]) for k in STAT_ORDER if k in base_stats}
     skills: dict[str, int] = dict(DEFAULT_SKILLS)
     gear = [o.get("item", "") for o in tpl.get("outfit", []) if o.get("item")]
-    picked_perks = [en for kind, en, item in (perks_mod.validate(perks or []) or [])]
-
     swaps = stat_swaps or []
     if len(swaps) > MAX_SWAPS:
         raise RuleError(f"属性最多互换 {MAX_SWAPS} 次")
@@ -114,7 +111,6 @@ def build(
         "stats": stats,
         "skills": skills,
         "gear": gear[:6],
-        "perks": picked_perks,
     }
     apply_skill_overrides(character, skill_overrides or {})
     # 起始资金：街头鼠辈/边缘行者口径 500 EB（full.txt:8631）。
@@ -251,9 +247,6 @@ def render_card(character: Character) -> str:
     lines.append("技能：" + "、".join(f"{to_zh(k)} {v}" for k, v in skills))
     if character.get("gear"):
         lines.append("装备：" + "、".join(character["gear"][:4]))
-    picked = perks_mod.summary(list(character.get("perks") or []))
-    if picked:
-        lines.append(picked)
     return "\n".join(lines)
 
 
@@ -393,14 +386,14 @@ def members(conn, group_id: str) -> list[Character]:
 
 # ---------- RED 技能表（用于校验模型给的技能名） ----------
 
-SKILLS_FILE = Path(__file__).resolve().parents[2] / "rules/red/data/skills.json"
+SKILLS_FILE = Path(__file__).resolve().parents[2] / "rules/red_core/data/skills.json"
 
 
 @lru_cache(maxsize=1)
 def skill_names() -> tuple[str, ...]:
     try:
         data = json.loads(SKILLS_FILE.read_text(encoding="utf-8"))
-        return tuple(str(x["zh"]) for x in data)
+        return tuple(str(x["zh"]) for x in data.get("skills", []))
     except Exception:  # noqa: BLE001
         return ()
 

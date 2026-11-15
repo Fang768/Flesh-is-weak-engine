@@ -11,9 +11,9 @@ from __future__ import annotations
 
 import pytest
 
-from core import combat, cyber_flow, db, easy_roster, growth, roster
+from core import combat, cyber_flow, db, growth, roster
 from core.session import Gate
-from cyberpunk import cyber_bonus, dice, easy
+from cyberpunk import cyber_bonus, dice
 
 
 @pytest.fixture()
@@ -70,10 +70,10 @@ def _net_fixture(conn, with_interface: bool):
     gate = Gate(conn)
     camp = gate.start_new("g1", "歌剧院之夜", scenario="opera")
     gate.resume("g1")
-    card = dict(easy.templates()[0])
+    card = roster.build(template="独狼", name="肆拾")
     if with_interface:
-        card["cyber"] = list(card.get("cyber") or []) + ["交互接口"]
-    easy_roster.save(conn, "g1", "u1", card)
+        card.setdefault("state", {})["cyber"] = ["交互接口"]
+    roster.save(conn, "g1", "u1", card)
     gate.set_scene(camp.id, "a3.church")
     combat.start(conn, "g1", campaign_id=camp.id, scene="a3.church",
                  enemies=(("自动炮塔", 2),), roller=dice.RandomRoller())

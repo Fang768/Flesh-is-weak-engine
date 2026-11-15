@@ -5,7 +5,7 @@ import json
 import pytest
 
 from core import combat as C
-from core import roster, story, turn_flow
+from core import roster, story
 from core.db import connect
 from cyberpunk import dice
 
@@ -126,23 +126,3 @@ def test_encounter_ref_pulls_archived_actor(conn, monkeypatch):
     assert groups[0]["hp"] == 50
     assert groups[0]["faction"] == "russwin"
 
-
-def test_presence_render_and_untouchable_guard(monkeypatch):
-    scene = {
-        "presence": [
-            {"name": "鲁思文勋爵", "line": "他站在祭坛边，像在看一出戏。",
-             "untouchable": True},
-            "唱诗班的孩子",
-        ]
-    }
-    monkeypatch.setattr(story, "scene", lambda sid, scid: scene)
-
-    lines = turn_flow._presence_lines("opera", "x")
-    assert "👤 鲁思文勋爵：他站在祭坛边" in lines[0]
-    assert "唱诗班的孩子" in lines[1]
-
-    assert turn_flow._presence_guard("g", "opera", "x", "我看看四周") is None
-    msg = turn_flow._presence_guard("g", "opera", "x", "我朝鲁思文勋爵开枪")
-    assert msg is not None and "不是这场战斗里能攻击的目标" in msg
-    resolved = turn_flow._resolve_pending("g")
-    assert "招式落空" in resolved

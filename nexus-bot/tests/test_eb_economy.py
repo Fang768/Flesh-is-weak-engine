@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import pytest
 
-from core import db, easy_roster, growth, roster
+from core import db, growth, roster
 from core.cyber_flow import install
 
 GID = "qq:eb1"
@@ -123,16 +123,6 @@ def test_install_charges_each_time(conn):
     install(conn, GID, "u1", "安装 赛博义眼", roller=_roll(5, 5))
     install(conn, GID, "u1", "安装 赛博义眼", roller=_roll(5, 5))
     assert growth.eb(roster.get(conn, GID, "u1")) == 300
-
-
-def test_install_easy_card_pays_too(conn):
-    from cyberpunk import easy
-
-    tpl = dict(easy.templates()[0])
-    tpl.setdefault("state", {})["eb"] = 1000
-    easy_roster.save(conn, GID, "e1", tpl, "肆拾")
-    install(conn, GID, "e1", "安装 赛博义眼", roller=_roll(5, 5))
-    assert growth.eb(easy_roster.get(conn, GID, "e1")) == 900
 
 
 # ---------- 价格类别对照（数据自检） ----------

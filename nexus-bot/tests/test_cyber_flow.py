@@ -13,7 +13,7 @@
 
 from __future__ import annotations
 
-from core import db, easy_roster, roster
+from core import db, roster
 from core.cyber_flow import (
     CYBERPSYCHOSIS_NOTE,
     humanity_of,
@@ -21,7 +21,7 @@ from core.cyber_flow import (
     looks_like_install,
     status_text,
 )
-from cyberpunk import cyber, dice, easy
+from cyberpunk import cyber, dice
 
 GID = "qq:cyber1"
 
@@ -122,7 +122,7 @@ def test_install_reports_unknown_item_with_suggestions():
 def test_install_deducts_humanity_and_drops_emp():
     conn = conn_fixture()
     _pc(conn)                                  # 独狼 EMP5 → 人性 50
-    assert humanity_of(roster.get(conn, GID, "u1"), False) == 50
+    assert humanity_of(roster.get(conn, GID, "u1")) == 50
 
     text = install(conn, GID, "u1", "安装 赛博义眼", roller=_roll(5, 5))
     assert "人性 50 → 40" in text
@@ -184,7 +184,7 @@ def test_zero_hl_item_says_no_loss():
     _pc(conn)
     text = install(conn, GID, "u1", "安装 生物监测器")
     assert "不造成人性损失" in text
-    assert humanity_of(roster.get(conn, GID, "u1"), False) == 50
+    assert humanity_of(roster.get(conn, GID, "u1")) == 50
 
 
 def test_quote_does_not_install():
@@ -192,22 +192,9 @@ def test_quote_does_not_install():
     _pc(conn)
     text = install(conn, GID, "u1", "安装 赛博义眼 多少钱")
     assert "要装就发" in text
-    assert humanity_of(roster.get(conn, GID, "u1"), False) == 50
+    assert humanity_of(roster.get(conn, GID, "u1")) == 50
 
 
-# ---------- 简易卡 ----------
-
-
-def test_easy_card_also_loses_humanity():
-    conn = conn_fixture()
-    template = dict(easy.templates()[0])
-    template.setdefault("state", {})["eb"] = 5000  # 给足钱，这条只测人性
-    easy_roster.save(conn, GID, "e1", template, "肆拾")
-    before = int(template["stats"]["EMP"]) * 10
-    text = install(conn, GID, "e1", "安装 赛博义眼", roller=_roll(5, 5))
-    assert f"人性 {before} → {before - 10}" in text
-    card = easy_roster.get(conn, GID, "e1")
-    assert card["state"]["hum"] == before - 10
 
 
 # ---------- 清单 ----------

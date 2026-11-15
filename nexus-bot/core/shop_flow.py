@@ -33,7 +33,7 @@ import sqlite3
 from functools import lru_cache
 from pathlib import Path
 
-from core import easy_roster, growth, roster
+from core import growth, roster
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "rules" / "red_core" / "data"
 WEAPONS_FILE = DATA_DIR / "weapons_catalog.json"
@@ -226,18 +226,12 @@ def inventory_allows(result: tuple[bool | None, str]) -> bool:
 
 
 def _card_of(conn: sqlite3.Connection, group_id: str, user_id: str):
-    """返回 (卡, 是不是简易卡)；没卡返回 (None, False)。优先 RED 卡。"""
-    card = roster.get(conn, group_id, user_id)
-    if card is not None:
-        return card, False
-    return easy_roster.get(conn, group_id, user_id), True
+    """返回 RED 角色卡；没卡返回 None。"""
+    return roster.get(conn, group_id, user_id)
 
 
-def _persist(conn, group_id: str, user_id: str, card: dict, easy: bool) -> None:
-    if easy:
-        easy_roster.save(conn, group_id, user_id, card, card.get("name"))
-    else:
-        roster.save(conn, group_id, user_id, card)
+def _persist(conn, group_id: str, user_id: str, card: dict) -> None:
+    roster.save(conn, group_id, user_id, card)
 
 
 def _gear_list(card: dict) -> list[str]:
@@ -289,7 +283,7 @@ def handles(conn: sqlite3.Connection, group_id: str, user_id: str,
             return True
         entry = find(raw)
         return entry is not None and on_shelf(entry, market)
-    card, _easy = _card_of(conn, group_id, user_id)
+    card = _card_of(conn, group_id, user_id)
     if card is None:
         return False
     m = _SELL_RE.match(body)
@@ -313,7 +307,7 @@ def shelf_text(conn=None, group_id: str = "", user_id: str = "",
     """货架：按档位分组列出可买的东西，并标出你这档买不到哪些。"""
     level = 0
     if conn is not None and group_id and user_id:
-        card, _easy = _card_of(conn, group_id, user_id)
+        card = _card_of(conn, group_id, user_id)
         level = broker_level(card) if card else 0
     cap = growth.broker_cap(level)
     lines = [f"🏪 夜市（{cap_text(level)}）"]
@@ -352,7 +346,7 @@ def buy(conn: sqlite3.Connection, group_id: str, user_id: str, text: str, *,
     if any(w in raw for w in _QUOTE_WORDS):
         return shelf_text(conn, group_id, user_id, market=market)
 
-    card, easy = _card_of(conn, group_id, user_id)
+    card = _card_of(conn, group_id, user_id)
     if card is None:
         return "你还没有角色卡，先发「建卡」或「认领」拿一张。"
 
@@ -385,7 +379,7 @@ def buy(conn: sqlite3.Connection, group_id: str, user_id: str, text: str, *,
 
     growth.spend_eb(card, price, reason=f"购买{entry['name']}")
     _add_gear(card, entry["name"])
-    _persist(conn, group_id, user_id, card, easy)
+    _persist(conn, group_id, user_id, card)
 
     left = growth.eb(card)
     extra = ""
@@ -436,7 +430,7 @@ def sell(conn: sqlite3.Connection, group_id: str, user_id: str, text: str, *,
     if not raw:
         return "要卖什么？发「档案」看装备。"
 
-    card, easy = _card_of(conn, group_id, user_id)
+    card = _card_of(conn, group_id, user_id)
     if card is None:
         return "你还没有角色卡，先发「建卡」或「认领」拿一张。"
 
@@ -458,7 +452,7 @@ def sell(conn: sqlite3.Connection, group_id: str, user_id: str, text: str, *,
         card["state"] = state
 
     card["gear"] = [g for g in gear if g is not held]
-    _persist(conn, group_id, user_id, card, easy)
+    _persist(conn, group_id, user_id, card)
 
     entry = find(held)
     if entry is None:
@@ -470,7 +464,7 @@ def sell(conn: sqlite3.Connection, group_id: str, user_id: str, text: str, *,
         price, note = _haggle(card, price, roller)
 
     growth.grant_eb(card, price, reason=f"出售{held}")
-    _persist(conn, group_id, user_id, card, easy)
+    _persist(conn, group_id, user_id, card)
     tail = note or "（按原价，full.txt:602）"
     return (f"🛒 卖掉「{held}」：+{price} 欧元{tail}，余额 {growth.eb(card)}。")
 
@@ -494,7 +488,7 @@ def wear(conn: sqlite3.Connection, group_id: str, user_id: str, text: str) -> st
     """
     m = _WEAR_RE.match((text or "").strip())
     raw = (m.group(1).strip("。！!. ") if m else "")
-    card, easy = _card_of(conn, group_id, user_id)
+    card = _card_of(conn, group_id, user_id)
     if card is None:
         return "你还没有角色卡。"
     if not raw:
@@ -517,7 +511,7 @@ def wear(conn: sqlite3.Connection, group_id: str, user_id: str, text: str) -> st
     armor = _armor_of(entry)
     state["armor"] = armor
     card["state"] = state
-    _persist(conn, group_id, user_id, card, easy)
+    _persist(conn, group_id, user_id, card)
     switched = f"（换下了「{old}」）" if old and old != armor["name"] else ""
     return (f"🥼 穿上了{armor['name']}：SP {armor['sp']}{switched}。"
             f"一次只穿一套（书里护甲是一整套，full.txt:8530-8620）。")
@@ -525,7 +519,7 @@ def wear(conn: sqlite3.Connection, group_id: str, user_id: str, text: str) -> st
 
 def takeoff(conn: sqlite3.Connection, group_id: str, user_id: str) -> str:
     """脱下护甲：随时可脱，不花时间。"""
-    card, easy = _card_of(conn, group_id, user_id)
+    card = _card_of(conn, group_id, user_id)
     if card is None:
         return "你还没有角色卡。"
     state = dict(card.get("state") or {})
@@ -533,7 +527,7 @@ def takeoff(conn: sqlite3.Connection, group_id: str, user_id: str) -> str:
     if not worn:
         return "🥼 你现在没穿护甲。"
     card["state"] = state
-    _persist(conn, group_id, user_id, card, easy)
+    _persist(conn, group_id, user_id, card)
     return f"🥼 脱下了{worn.get('name') or '护甲'}。"
 
 
@@ -569,7 +563,7 @@ async def reply_async(conn: sqlite3.Connection, group_id: str, user_id: str,
     if not looks_like_buy(body):
         return reply(conn, group_id, user_id, body, market=market, roller=roller)
 
-    card, easy = _card_of(conn, group_id, user_id)
+    card = _card_of(conn, group_id, user_id)
     entry = None
     m = _BUY_RE.match(body)
     if card is not None and m:

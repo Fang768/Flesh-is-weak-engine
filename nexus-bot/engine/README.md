@@ -7,7 +7,7 @@
 
 | 层 | 目录 | 职责 | 不做什么 |
 |---|---|---|---|
-| 1 数据层 | `engine/story.py` `engine/conditions.py` | 把剧本编译成**带条件的场景图**；定义世界状态形状 | 不碰数据库、不调 LLM |
+| 1 数据层 | `engine/story.py` `engine/conditions.py` | 把「场景 → 互动点 → 互动内容」编译成**带条件的场景图**；定义世界状态形状 | 不碰数据库、不调 LLM |
 | 1 数据层 | `engine/save.py` | 存档：进度/触发/玩家状态/NPC 记忆 | 不做业务判断、不写玩家状态 |
 | 2 引擎层 | `engine/ops.py` | **原子动作**：roll / charge / grant / take / move / mark / reveal / record / battle | 每个只做一件事 |
 | 2 引擎层 | `engine/action.py` | **复杂动作**：原子按剧本数据组合 + 事务 | 不认识具体动作 |
@@ -27,6 +27,40 @@ story.graph()         # {from: [to, ...]}，整条剧情线
 story.available(scene, ctx)   # 当前状态下能走哪些边
 story.goal_of(scene)  # 这一节所属幕的目标
 ```
+
+### 剧本的三层互动结构
+
+```text
+Scene
+  ├─ interactables[]
+  │    ├─ npc    → topics[]    （交流、检定、揭示线索、写状态）
+  │    └─ object → actions[]   （桌子/衣柜/冰箱/贩卖机统一用这一种）
+  └─ exits[]                   （场景之间的路仍由场景持有）
+```
+
+`npc` 和 `object` 是仅有的两种互动点类型。容器、设备等差异不进入类型系统，
+而是由 object 的 Action 组合表达。NPC 是否有长期记忆只看 `memory` 字段：
+省略是简单 NPC，写了就使用 `npc_memory`。
+
+`encounter` 暂时保持原样，当前不讨论条件触发战斗。`edge` 也不是作者数据，
+而是 exits / gates / 战斗退出条件编译后的转移结果。
+
+### 隐藏、已知、可用
+
+互动点、出口和线索都把两件事分开：
+
+- `visible_if`：玩家/DM 是否已经知道它存在；
+- `when`：知道以后是否允许使用或调查。
+
+```text
+visible_if 不满足              → hidden（眼睛完全不返回）
+visible_if 满足 + when 不满足  → known（返回，并给 why）
+visible_if 满足 + when 满足    → available
+```
+
+因此“调查桌子 → 发现暗门 → 还需要钥匙”可以写成：检查桌子的 Action 成功时
+标记 `flag:secret_found`；暗门出口的 `visible_if` 读这个 flag，`when` 再检查
+`item:钥匙`。不需要为某个具体机关写专用方法。
 
 ## 第 1 层第二件：存档
 
@@ -100,8 +134,9 @@ save.board()                  # DM 牌面（只放标记，不含原始流水）
 `always`（默认）/ `success` / `fail` / `first`（整队只有一人做）/
 `battle_won` / `battle_lost`
 
-**事务**：整个 `perform` 在一个事务里，任何一步失败全部回滚——
-不会出现「钱扣了但没换成场」。编译期还会拦「`move` 出现在 `charge` 之前」
+**事务**：整个 `perform` 在一个 SQLite 事务里，`mark / record / move` 的提交也
+延后到最外层；任何一步失败全部回滚——不会出现「线索记上了但换场失败」。
+编译期还会拦「`move` 出现在 `charge` 之前」
 （玩家会先到位、再扣代价，失败时卡在新场景）。
 
 **旧剧本自动编译**：`exits` / `gates` / `clues` / `encounter` 各编译成 Action，

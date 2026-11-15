@@ -8,12 +8,10 @@
 非战斗任务：gate 基准 DV + DM ±2，最终夹在 9–29，带理由。
 """
 
-import asyncio
-
 import pytest
 
 from core import combat as C
-from core import roster, turn, turn_flow
+from core import roster
 from core.db import connect
 from cyberpunk import dice
 
@@ -116,82 +114,3 @@ def test_enemy_with_range_uses_weapon_table(conn):
     # 手枪 51–100 米档 DV30：10+7+4=21 < 30
     assert any("DV 30" in x for x in lines)
     assert pc.hp == 40
-
-
-def test_dm_estimates_range_and_persists(conn, monkeypatch):
-    fight = _setup(conn)
-    turn_flow.CONN = conn
-
-    async def fake_json(system, user, **kw):
-        return {"meters": 40, "reason": "隔着半条街"}
-
-    monkeypatch.setattr(turn_flow.llm, "complete_json", fake_json)
-    asyncio.run(turn_flow._dm_estimate_range(fight, "小丑", "朝小丑开枪", GID))
-
-    target = next(c for c in fight.combatants if c.name == "小丑")
-    assert target.range_m == 40
-    again = C.load(conn, GID)
-    assert next(c for c in again.combatants if c.name == "小丑").range_m == 40
-    from core import events
-
-    got = events.recent(conn, GID, limit=3)
-    assert any("DM 估距：40 米" in e["summary"] for e in got)
-
-
-def test_dm_estimate_out_of_range_degrades(conn, monkeypatch):
-    fight = _setup(conn)
-    turn_flow.CONN = conn
-
-    async def fake_json(system, user, **kw):
-        return {"meters": 9999, "reason": "离谱"}
-
-    monkeypatch.setattr(turn_flow.llm, "complete_json", fake_json)
-    asyncio.run(turn_flow._dm_estimate_range(fight, "小丑", "开枪", GID))
-    # 夹到 800 米；手枪这个距离已经没有档 → 攻击走超程 DV15 的说明
-    target = next(c for c in fight.combatants if c.name == "小丑")
-    assert target.range_m == 800
-
-    async def boom(system, user, **kw):
-        raise turn_flow.llm.LLMError("超时")
-
-    fight2 = _setup(conn)
-    monkeypatch.setattr(turn_flow.llm, "complete_json", boom)
-    asyncio.run(turn_flow._dm_estimate_range(fight2, "小丑", "开枪", GID))
-    assert next(c for c in fight2.combatants
-                if c.name == "小丑").range_m == 0
-
-
-def test_proposal_drops_adjust_without_reason():
-    p = turn.Proposal.parse({"skill": "觉察", "dv_adjust": 2, "dv_reason": ""})
-    assert p.dv_adjust == 0
-    p = turn.Proposal.parse({"skill": "觉察", "dv_adjust": 5, "dv_reason": "雨夜"})
-    assert p.dv_adjust == 2
-    assert p.dv_reason == "雨夜"
-
-
-def _easy_card():
-    return {"name": "阿飞", "stats": {"INT": 6}, "skills": {"觉察": 2}}
-
-
-def test_task_dv_adjust_clamped(monkeypatch):
-    monkeypatch.setattr(turn.story, "gate_for",
-                        lambda *a, **k: {"id": "g1", "skill": "觉察", "dv": 29})
-    monkeypatch.setattr(turn.story, "scene", lambda *a, **k: {})
-    monkeypatch.setattr(turn.story, "next_scene", lambda *a, **k: "")
-    out = turn.decide(
-        turn.Proposal(skill="觉察", dv_adjust=2, dv_reason="有掩体"),
-        card=_easy_card(), story_id="s", scene_id="a", is_easy=True,
-        roller=dice.RandomRoller(1),
-    )
-    assert out.dv == 29                      # 29+2 夹回 29
-    assert "任务 DV 29" in out.dm_note
-
-    monkeypatch.setattr(turn.story, "gate_for",
-                        lambda *a, **k: {"id": "g1", "skill": "觉察", "dv": 10})
-    out = turn.decide(
-        turn.Proposal(skill="觉察", dv_adjust=-2, dv_reason="光线充足"),
-        card=_easy_card(), story_id="s", scene_id="a", is_easy=True,
-        roller=dice.RandomRoller(1),
-    )
-    assert out.dv == 9                       # 10-2 夹到 9
-    assert "任务 DV 10 → 9" in out.dm_note

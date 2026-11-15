@@ -66,19 +66,10 @@ def test_skill_cap(conn):
         growth.raise_skill(card, "觉察", 1)
 
 
-def test_favor_is_single_use(conn):
-    card = roster.build(template="独狼", name="阿七", perks=["人情"])
-    assert growth.favors_left(card) == ["人情"]
-    growth.spend_favor(card, "人情")
-    assert growth.favors_left(card) == []
-    with pytest.raises(growth.GrowthError):
-        growth.spend_favor(card, "人情")
-
-
 def test_state_survives_save_and_load(conn):
-    card = roster.build(template="独狼", name="阿七", perks=["权威", "夜视"])
+    card = roster.build(template="独狼", name="阿七")
     growth.award(card, 7)
     roster.save(conn, "g1", "u1", card)
     back = roster.get(conn, "g1", "u1")
-    assert back["perks"] == ["Authority", "Night Vision"]
+    assert back["perks"] == []
     assert growth.state(back)["ip"] == 7

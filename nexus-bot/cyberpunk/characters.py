@@ -20,12 +20,6 @@ from .damage import Armor, DamageResult, DamageType
 from .dice import Roller
 from .stats import STAT_MAX, STAT_MIN, STAT_ORDER, DerivedStats, derived, validate_stats
 
-# 少数会直接改技能/属性的天赋。技能名与术语表一致。
-PERK_SKILL_BONUS: dict[str, dict[str, int]] = {
-    # 每级 +1 说服 / 表演 / 服饰&风格
-    "beautiful": {"说服": 1, "表演": 1, "服饰&风格": 1},
-}
-
 
 def _clamp(value: int) -> int:
     return max(STAT_MIN, min(STAT_MAX, value))
@@ -46,7 +40,6 @@ class Character:
     stats: dict[str, int]
     skills: dict[str, int] = field(default_factory=dict)
     armor: Armor = field(default_factory=Armor)
-    perks: dict[str, int] = field(default_factory=dict)  # 名字 → 等级（专长/天赋）
     hp: int | None = None
     hum: int | None = None
     death_penalty: int = 0  # 死亡豁免累积惩罚
@@ -92,10 +85,8 @@ class Character:
         return derived(self.effective_stats).hp
 
     def effective_stat(self, key: str) -> int:
-        """属性 + 专长修正（街头门路加到 COOL 上）+ 义体永久加成 + 属性下限。"""
+        """属性 + 义体永久加成 + 属性下限。"""
         base = self.stats[key]
-        if key == "COOL":
-            base += self.perks.get("streetdeal", 0)
         base += self.cyber_mod.get(key, 0)
         value = _clamp(base)
         floor = self.stat_floor.get(key)
@@ -104,19 +95,8 @@ class Character:
         return value
 
     def effective_skill(self, skill: str) -> int:
-        """技能 + 专长/天赋修正。"""
-        base = self.skills.get(skill, 0)
-        for perk_name, bonuses in PERK_SKILL_BONUS.items():
-            level = self.perks.get(perk_name, 0)
-            if level and skill in bonuses:
-                base += level * bonuses[skill]
-        from cyberpunk.perks import TALENT_SKILL_BONUS
-
-        for talent_name, bonuses in TALENT_SKILL_BONUS.items():
-            level = self.perks.get(talent_name, 0)
-            if level and skill in bonuses:
-                base += level * bonuses[skill]
-        return base
+        """技能等级（RED：Role Ability + IP 成长，没有专长/天赋加成）。"""
+        return self.skills.get(skill, 0)
 
     # ---------- 伤势状态（书 p220）----------
 

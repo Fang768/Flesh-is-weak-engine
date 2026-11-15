@@ -14,8 +14,8 @@ import sqlite3
 
 import pytest
 
-from core import db, easy_roster, growth, roster, runtime
-from cyberpunk import dice, easy
+from core import db, growth, roster, runtime
+from cyberpunk import dice
 
 GID = "qq:migrate"
 
@@ -97,15 +97,6 @@ def test_runtime_migration_is_idempotent(conn):
     runtime.migrate_starting_eb(conn)
     assert runtime.migrate_starting_eb(conn) == []
     assert growth.eb(roster.get(conn, GID, "u1")) == 500
-
-
-def test_runtime_migrates_easy_card(conn):
-    tpl = dict(easy.templates()[0])
-    tpl.pop("state", None)           # 旧库没有 state
-    easy_roster.save(conn, GID, "e1", tpl, "肆拾")
-    names = runtime.migrate_starting_eb(conn)
-    assert "肆拾" in names
-    assert growth.eb(easy_roster.get(conn, GID, "e1")) == 500
 
 
 def test_migrated_card_can_actually_buy():

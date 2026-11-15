@@ -54,6 +54,10 @@ class Clue:
     stat: str = ""
     dv: int = 0
     keywords: tuple = ()
+    #: 是否已经暴露给 DM/玩家；None = 一直可见
+    visible_if: Condition | None = None
+    #: 已知后能否调查；None = 无条件可试
+    when: Condition | None = None
 
 
 @dataclass(frozen=True)
@@ -67,6 +71,8 @@ class Encounter:
     note: str = ""
     range_m: int = 0
     modifiers: tuple = ()
+    #: 简化网行：接入点 / 控制节点 / 黑冰（数据驱动，执行在战斗状态机）
+    net: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -84,6 +90,8 @@ class Edge:
     from_id: str
     to: str
     when: Condition
+    #: 玩家/DM 是否已经知道这条边；False 时完全不出现在视线中
+    visible_if: Condition = field(default_factory=Always)
     kind: str = "exit"
     label: str = ""
     #: 走这条边要不要检定（None = 不检定，直接过去）
@@ -92,6 +100,8 @@ class Edge:
     on_fail: str = ""
     #: 不检定时的固定代价（例如 {"eb": 50}）
     cost: dict | None = None
+    #: 走这条边前后要执行的通用原子步骤（例如交票）
+    steps: tuple = ()
     #: 来源 id（gate id / encounter note / exit 提示），给 DM 看
     source: str = ""
 
@@ -109,6 +119,73 @@ class Edge:
         return head
 
 
+@dataclass(frozen=True)
+class Topic:
+    """NPC 的一个话题：聊它会发生什么（检定 / 揭示 / 写状态）。"""
+
+    id: str
+    label: str = ""
+    keywords: tuple = ()
+    check: dict | None = None
+    when: Condition | None = None
+    reveals: tuple = ()
+    sets: tuple = ()
+    steps: tuple = ()
+
+
+@dataclass(frozen=True)
+class Interactable:
+    """场景里的可互动点：NPC 或静物（object）。
+
+    NPC 的简单/重要不靠类型区分，靠 ``memory`` 字段：
+
+    * 没有 ``memory`` → 简单 NPC，不落记忆；
+    * 有 ``memory``    → 重要 NPC，写 ``npc_memory``。
+    """
+
+    id: str
+    type: str = "object"          # npc | object
+    label: str = ""
+    keywords: tuple = ()
+    visible_if: Condition | None = None
+    # npc
+    voice: str = ""
+    personality: str = ""
+    memory: dict | None = None
+    topics: tuple = ()
+    # object（静物）：能力由 actions 数据定义
+    actions: tuple = ()
+    #: 作者补充的自由字段（knows / affiliations / description …）
+    extra: dict = field(default_factory=dict)
+    # 可选地图坐标
+    x: int = -1
+    y: int = -1
+
+    def as_npc(self) -> dict:
+        """给眼睛和旧 NPC 流程读的统一 NPC 视图。"""
+        out = dict(self.extra)
+        out.update({
+            "key": self.id,
+            "name": self.label or self.id,
+            "voice": self.voice,
+            "personality": self.personality,
+            "keywords": list(self.keywords),
+            "memory": dict(self.memory) if self.memory is not None else None,
+            "topics": [
+                {
+                    "id": topic.id,
+                    "label": topic.label,
+                    "keywords": list(topic.keywords),
+                    "check": dict(topic.check) if topic.check else None,
+                    "when": topic.when.describe() if topic.when else "",
+                }
+                for topic in self.topics
+            ],
+            "_interactable": True,
+        })
+        return out
+
+
 @dataclass
 class Scene:
     id: str
@@ -118,6 +195,8 @@ class Scene:
     act_title: str = ""
     npcs: tuple = ()            # ((key, inline_dict), ...)
     clues: tuple = ()
+    #: 场景里的可互动点（npc/object）；空 = 旧扁平格式
+    interactables: tuple = ()
     encounter: Encounter | None = None
     ending: str = ""
     rewards: dict = field(default_factory=dict)
@@ -131,13 +210,23 @@ class Scene:
     map_id: str = ""
 
     def npc_keys(self) -> list:
-        return [key for key, _ in self.npcs]
+        out = [key for key, _ in self.npcs]
+        for item in self.interactables:
+            if item.type == "npc" and item.id not in out:
+                out.append(item.id)
+        return out
 
     def npc(self, key: str) -> dict:
         for k, inline in self.npcs:
             if k == key:
                 return inline
         return {}
+
+    def interactable(self, ident: str):
+        for it in self.interactables:
+            if it.id == ident:
+                return it
+        return None
 
 
 @dataclass
@@ -221,6 +310,8 @@ class Story:
         for edge in self.outgoing(scene_id):
             if edge.kind == "battle":
                 continue
+            if not edge.visible_if.matches(ctx):
+                continue
             if edge.when.matches(ctx):
                 out.append(edge)
         return out
@@ -229,10 +320,14 @@ class Story:
         """NPC 定义：场景内联优先，其次剧本顶层。"""
         if scene_id:
             sc = self.scenes.get(scene_id)
-            if sc is not None and key in sc.npc_keys():
-                inline = sc.npc(key)
-                if inline:
-                    return inline
+            if sc is not None:
+                interactable = sc.interactable(key)
+                if interactable is not None and interactable.type == "npc":
+                    return interactable.as_npc()
+                if key in sc.npc_keys():
+                    inline = sc.npc(key)
+                    if inline:
+                        return inline
         return dict(self.npcs.get(key) or {})
 
     # -- 诊断 ----------------------------------------------------------
@@ -352,10 +447,14 @@ def _build_scene(raw: dict, *, act_id: str, act_title: str) -> Scene:
                 seen_keys.add(key)
 
     clues: list = []
+    clue_ids: set = set()
     for c in raw.get("clues") or []:
         cid = str(c.get("id") or "")
         if not cid:
             raise StoryError(sid + " 的线索缺少 id")
+        if cid in clue_ids:
+            raise StoryError(sid + " 的线索 id 重复：" + cid)
+        clue_ids.add(cid)
         clues.append(
             Clue(
                 id=cid,
@@ -364,6 +463,10 @@ def _build_scene(raw: dict, *, act_id: str, act_title: str) -> Scene:
                 stat=str(c.get("stat") or ""),
                 dv=int(c.get("dv") or 0),
                 keywords=tuple(str(k) for k in (c.get("keywords") or [])),
+                visible_if=_parse_optional_when(
+                    c.get("visible_if"), sid + "/clue/" + cid + "/visible_if"),
+                when=_parse_optional_when(
+                    c.get("when"), sid + "/clue/" + cid + "/when"),
             )
         )
 
@@ -378,7 +481,107 @@ def _build_scene(raw: dict, *, act_id: str, act_title: str) -> Scene:
             note=str(enc.get("note") or ""),
             range_m=int(enc.get("range_m") or 0),
             modifiers=tuple(enc.get("modifiers") or ()),
+            net=dict(enc.get("net") or {}) if isinstance(enc.get("net"), dict) else {},
         )
+
+    interactables: list = []
+    reserved = {
+        "id", "type", "label", "name", "keywords", "visible_if", "voice",
+        "personality", "memory", "topics", "actions", "x", "y",
+    }
+    seen_int: set = set()
+    for item in raw.get("interactables") or []:
+        if not isinstance(item, dict):
+            raise StoryError(sid + " 的 interactables 条目必须是对象")
+        iid = str(item.get("id") or "").strip()
+        typ = str(item.get("type") or "object").strip().lower()
+        if not iid:
+            raise StoryError(sid + " 的 interactable 缺少 id")
+        if iid in seen_int:
+            raise StoryError(sid + " 的 interactable id 重复：" + iid)
+        if typ not in ("npc", "object"):
+            raise StoryError(sid + " 的 interactable 类型只能是 npc/object：" + typ)
+        seen_int.add(iid)
+        topics: list = []
+        seen_topic: set = set()
+        for t in item.get("topics") or []:
+            if not isinstance(t, dict):
+                raise StoryError(sid + "/" + iid + " 的 topic 必须是对象")
+            tid = str(t.get("id") or "").strip()
+            if not tid:
+                raise StoryError(sid + "/" + iid + " 的 topic 缺少 id")
+            if tid in seen_topic:
+                raise StoryError(sid + "/" + iid + " 的 topic id 重复：" + tid)
+            seen_topic.add(tid)
+            reveals = tuple(_reveal_entry(r) for r in (t.get("reveals") or []))
+            for reveal in reveals:
+                keys = [k for k in ("clue", "ref", "text") if reveal.get(k)]
+                if len(keys) != 1:
+                    raise StoryError(
+                        sid + "/" + iid + "/" + tid
+                        + " 的 reveal 必须且只能写 clue/ref/text 之一"
+                    )
+                clue_id = str(reveal.get("clue") or "").strip()
+                if clue_id and clue_id not in clue_ids:
+                    raise StoryError(
+                        sid + "/" + iid + "/" + tid
+                        + " 揭示了本场未登记的线索：" + clue_id
+                    )
+            sets = tuple(_set_entry(s) for s in (t.get("sets") or []))
+            for setting in sets:
+                keys = [k for k in ("talked", "flag", "clue") if setting.get(k)]
+                if len(keys) != 1:
+                    raise StoryError(
+                        sid + "/" + iid + "/" + tid
+                        + " 的 set 必须且只能写 talked/flag/clue 之一"
+                    )
+                if setting.get("talked"):
+                    talked = setting["talked"]
+                    if isinstance(talked, dict) and not str(
+                            talked.get("npc") or "").strip():
+                        raise StoryError(
+                            sid + "/" + iid + "/" + tid
+                            + " 的 talked set 缺少 npc"
+                        )
+            topics.append(Topic(
+                id=tid,
+                label=str(t.get("label") or ""),
+                keywords=tuple(str(k) for k in (t.get("keywords") or [])),
+                check=_parse_check(t.get("check"), sid + "/" + iid + "/" + tid),
+                when=_parse_when_field(t.get("when"), sid + "/" + iid + "/" + tid),
+                reveals=reveals,
+                sets=sets,
+                steps=tuple(dict(x) for x in (t.get("steps") or [])
+                            if isinstance(x, dict)),
+            ))
+        actions: list = []
+        for a in item.get("actions") or []:
+            if not isinstance(a, dict):
+                raise StoryError(sid + "/" + iid + " 的 action 必须是对象")
+            actions.append(dict(a))
+        memory_raw = item.get("memory")
+        if isinstance(memory_raw, dict):
+            memory = dict(memory_raw)
+        elif memory_raw:
+            memory = {"enabled": True}
+        else:
+            memory = None
+        interactables.append(Interactable(
+            id=iid, type=typ,
+            label=str(item.get("label") or item.get("name") or iid),
+            keywords=tuple(str(k) for k in (item.get("keywords") or [])),
+            visible_if=_parse_when_field(item.get("visible_if"), sid + "/" + iid),
+            voice=str(item.get("voice") or ""),
+            personality=str(item.get("personality") or ""),
+            memory=memory,
+            topics=tuple(topics),
+            actions=tuple(actions),
+            extra={
+                str(k): v for k, v in item.items() if str(k) not in reserved
+            },
+            x=int(item.get("x") or -1),
+            y=int(item.get("y") or -1),
+        ))
 
     scene = Scene(
         id=sid,
@@ -388,6 +591,7 @@ def _build_scene(raw: dict, *, act_id: str, act_title: str) -> Scene:
         act_title=act_title,
         npcs=tuple(npcs),
         clues=tuple(clues),
+        interactables=tuple(interactables),
         encounter=encounter,
         ending=str(raw.get("ending") or ""),
         rewards=dict(raw.get("rewards") or {}),
@@ -413,6 +617,56 @@ def _build_scene(raw: dict, *, act_id: str, act_title: str) -> Scene:
     return scene
 
 
+def _parse_when_field(spec, where: str):
+    """可选的 when 字段：None = 无条件；写错直接编译期报错。"""
+    if spec is None:
+        return None
+    try:
+        return parse_when(spec)
+    except ConditionError as exc:
+        raise StoryError(where + " 的 when 写错了：" + str(exc)) from exc
+
+
+def _parse_optional_when(spec, where: str):
+    """解析可选条件；None 原样返回 None，写错转成 StoryError。"""
+    if spec is None:
+        return None
+    try:
+        return parse_when(spec)
+    except ConditionError as exc:
+        raise StoryError(where + " 写错了：" + str(exc)) from exc
+
+
+def _parse_check(spec, where: str):
+    """NPC 话题的检定：技能名 + 正整数 DV。"""
+    if spec is None:
+        return None
+    if not isinstance(spec, dict):
+        raise StoryError(where + " 的 check 必须是对象")
+    skill = str(spec.get("skill") or "").strip()
+    if not skill:
+        raise StoryError(where + " 的 check 缺少 skill")
+    try:
+        dv = int(spec.get("dv"))
+    except (TypeError, ValueError) as exc:
+        raise StoryError(where + " 的 check.dv 必须是整数") from exc
+    if dv <= 0:
+        raise StoryError(where + " 的 check.dv 必须大于 0")
+    return {**dict(spec), "skill": skill, "dv": dv}
+
+
+def _reveal_entry(raw) -> dict:
+    if isinstance(raw, dict):
+        return dict(raw)
+    return {"text": str(raw)}
+
+
+def _set_entry(raw) -> dict:
+    if isinstance(raw, dict):
+        return dict(raw)
+    return {"flag": str(raw)}
+
+
 def _edges_from_exits(scene: Scene) -> list:
     """出口：玩家说去哪就去哪。
 
@@ -431,25 +685,36 @@ def _edges_from_exits(scene: Scene) -> list:
             to = str(item.get("to") or "").strip()
             label = str(item.get("label") or "")
             when_spec = item.get("when")
+            visible_spec = item.get("visible_if")
             check = item.get("check")
             cost = item.get("cost")
+            steps = item.get("steps")
         else:
             to = str(item or "").strip()
             label = ""
             when_spec = None
+            visible_spec = None
             check = None
             cost = None
+            steps = None
         if not to:
             continue
+        where = scene.id + "/exit/" + to
         out.append(
             Edge(
                 from_id=scene.id,
                 to=to,
-                when=parse_when(when_spec),
+                when=_parse_optional_when(when_spec, where + "/when") or Always(),
+                visible_if=(
+                    _parse_optional_when(
+                        visible_spec, where + "/visible_if") or Always()
+                ),
                 kind="exit",
                 label=label,
                 check=dict(check) if isinstance(check, dict) else None,
                 cost=dict(cost) if isinstance(cost, dict) else None,
+                steps=tuple(dict(s) for s in (steps or ())
+                            if isinstance(s, dict)),
             )
         )
     return out
@@ -468,6 +733,10 @@ def _edges_from_gates(scene: Scene) -> list:
                 skills = [one]
         when = (Skill(skills[0]) if len(skills) == 1
                 else _any_skills(skills)) if skills else Always()
+        visible_if = _parse_optional_when(
+            gate.get("visible_if"),
+            scene.id + "/gate/" + str(gate.get("id") or "") + "/visible_if",
+        ) or Always()
         check = {"skill": skills[0] if skills else "",
                  "dv": int(gate.get("dv") or 0)}
         source = str(gate.get("id") or "") or str(check["skill"])
@@ -480,6 +749,7 @@ def _edges_from_gates(scene: Scene) -> list:
                     from_id=scene.id,
                     to=to,
                     when=when,
+                    visible_if=visible_if,
                     kind="gate",
                     label=str(gate.get("label") or ""),
                     check=dict(check),
@@ -564,6 +834,15 @@ def validate(story: Story) -> None:
     for sid in story.scenes:
         if sid not in reachable:
             problems.append(sid + " 不可达：从第一场景走不到")
+
+    # 5) 三层互动数据结构必须在编译期完成校验，不能等到执行时才炸
+    from .action import ActionError, build_actions
+
+    for scene in story.scenes.values():
+        try:
+            build_actions(story, scene)
+        except ActionError as exc:
+            problems.append(scene.id + " 的动作定义有问题：" + str(exc))
 
     if problems:
         raise StoryError("剧本 " + story.id + " 有问题：\n  - "

@@ -214,32 +214,30 @@ def test_card_view_normalizes_red_card(sv):
     assert card.alive() is True
 
 
-def test_card_view_normalizes_easy_card(sv):
+def test_card_view_normalizes_red_card(sv):
     sv.conn.execute(
-        "INSERT INTO easy_cards VALUES ('qq:1','u2','肆拾','游民',?, 'x','x')",
-        (json.dumps({"hp": 34, "sp": 8, "stats": {"REF": 6},
-                     "skills": {"手枪": 5}, "gear": ["中型手枪"],
-                     "state": {"eb": 200}}),),
+        "INSERT INTO characters (group_id, owner_qq, name, template, concept,"
+        " stats, skills, gear, perks, state, created_at, updated_at)"
+        " VALUES ('qq:1','u2','肆拾','游民','','{\"REF\": 6}',"
+        " '{\"手枪\": 5}', '[\"中型手枪\"]', '[]',"
+        " '{\"hp\": 34, \"max_hp\": 34, \"sp\": 8, \"eb\": 200}', 'x','x')",
     )
     sv.conn.commit()
     card = sv.card("u2")
-    assert card.kind == "easy"
+    assert card.kind == "red"
     assert card.hp == 34 and card.max_hp == 34
     assert card.eb == 200
     assert card.stat("REF") == 6
 
 
-def test_cards_lists_both_kinds(sv):
+def test_cards_lists_characters(sv):
     sv.conn.execute(
         "INSERT INTO characters (group_id, owner_qq, name, template, stats,"
         " skills, gear, perks, state, created_at, updated_at)"
         " VALUES ('qq:1','u1','A','T','{}','{}','[]','[]','{}','x','x')")
-    sv.conn.execute(
-        "INSERT INTO easy_cards VALUES ('qq:1','u2','B','T',?, 'x','x')",
-        (json.dumps({"hp": 10}),))
     sv.conn.commit()
     kinds = sorted(c.kind for c in sv.cards())
-    assert kinds == ["easy", "red"]
+    assert kinds == ["red"]
 
 
 def test_save_never_writes_player_state(sv):
@@ -279,12 +277,14 @@ def test_as_item_accepts_strings_and_items():
 def test_card_gear_normalizes_mixed_rows(sv):
     """库里可能同时有旧字符串和新的 dict——读出来要统一成 Item。"""
     sv.conn.execute(
-        "INSERT INTO easy_cards VALUES ('qq:1','u9','X','T',?, 'x','x')",
-        (json.dumps({"hp": 20, "gear": [
+        "INSERT INTO characters (group_id, owner_qq, name, template, concept,"
+        " stats, skills, gear, perks, state, created_at, updated_at)"
+        " VALUES ('qq:1','u9','X','T','','{}','{}',?, '[]','{}','x','x')",
+        (json.dumps([
             "皮衣",
             {"name": "木桩", "kind": "quest", "source": "story"},
             {"name": "演出票", "kind": "quest"},
-        ]}),),
+        ]),),
     )
     sv.conn.commit()
     card = sv.card("u9")
@@ -296,9 +296,10 @@ def test_card_gear_normalizes_mixed_rows(sv):
 
 def test_world_items_include_quest_items(sv):
     sv.conn.execute(
-        "INSERT INTO easy_cards VALUES ('qq:1','u9','X','T',?, 'x','x')",
-        (json.dumps({"hp": 20, "gear": [
-            {"name": "木桩", "kind": "quest"}]}),),
+        "INSERT INTO characters (group_id, owner_qq, name, template, concept,"
+        " stats, skills, gear, perks, state, created_at, updated_at)"
+        " VALUES ('qq:1','u9','X','T','','{}','{}',?, '[]','{}','x','x')",
+        (json.dumps([{"name": "木桩", "kind": "quest"}]),),
     )
     sv.conn.commit()
     assert C.Item("木桩").matches(C.Context(world=sv.world()))

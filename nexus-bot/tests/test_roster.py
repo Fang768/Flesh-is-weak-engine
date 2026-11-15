@@ -46,8 +46,8 @@ def test_skill_level_out_of_range_rejected():
 
 def test_patch_changes_skill():
     card = roster.build(template="独狼", name="老猫")
-    updated = roster.apply_patch(card, {"skill_changes": {"Handgun": 8}})
-    # 技能键统一成术语表中文名，英文/中文输入都归一
+    updated = roster.apply_patch(card, {"skill_changes": {"手枪": 8}})
+    # RED 是中文键，改卡直接落中文正典名
     assert updated["skills"]["手枪"] == 8
     assert "手枪" not in card["skills"]  # 原卡没被改
 

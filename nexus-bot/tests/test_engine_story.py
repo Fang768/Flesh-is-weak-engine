@@ -202,6 +202,145 @@ def test_clues_are_structured_not_text():
     assert "芭芭拉" in by_id["office_photo"].text
 
 
+def test_opera_students_use_the_three_layer_shape():
+    story = S.compile_story("opera")
+    scene = story.scene("a1.students")
+    assert scene.npcs == ()
+    assert scene.interactable("student").type == "npc"
+    assert scene.interactable("student").memory is None
+    assert scene.interactable("poster").type == "object"
+    assert [t.id for t in scene.interactable("student").topics] == [
+        "论文", "吸血鬼", "演出",
+    ]
+    assert scene.interactable("poster").actions[0]["id"] == "buy_ticket"
+    opera_exit = next(e for e in story.outgoing(scene.id)
+                      if e.to == "a1.opera")
+    assert [s["op"] for s in opera_exit.steps] == ["take"]
+
+
+def test_opera_office_objects_share_one_type():
+    story = S.compile_story("opera")
+    scene = story.scene("a2.office_in")
+    by_id = {it.id: it for it in scene.interactables}
+    assert set(by_id) == {"desk", "wardrobe", "fridge"}
+    assert {it.type for it in by_id.values()} == {"object"}
+    assert {a["id"] for a in by_id["fridge"].actions} >= {
+        "search_fridge", "open_fridge_muscle", "open_fridge_lockpick",
+        "loot_fridge",
+    }
+
+
+# ---------- 三层剧本结构：场景 / 互动点 / 互动内容 ----------
+
+
+def _three_layer_story(**scene_over):
+    scene = {
+        "id": "s1",
+        "name": "公交站",
+        "text": "",
+        "clues": [{"id": "paper", "text": "导师不看邮件。"}],
+        "interactables": [
+            {
+                "id": "student",
+                "type": "npc",
+                "label": "学生",
+                "voice": "叽叽喳喳",
+                "personality": "爱八卦但怕惹事",
+                "topics": [{
+                    "id": "论文",
+                    "keywords": ["导师", "邮件"],
+                    "check": {"skill": "察言观色", "dv": 13},
+                    "reveals": [{"clue": "paper"}],
+                    "sets": [{"talked": {"npc": "student", "topic": "论文"}}],
+                }],
+            },
+            {
+                "id": "poster",
+                "type": "object",
+                "label": "演出海报",
+                "actions": [{
+                    "id": "buy_ticket",
+                    "trigger": ["买票"],
+                    "steps": [
+                        {"op": "charge", "eb": 50},
+                        {"op": "grant", "item": "演出票"},
+                    ],
+                }],
+            },
+        ],
+        "exits": [{
+            "to": "s2",
+            "when": {"item": "演出票"},
+            "steps": [{"op": "take", "item": "演出票"}],
+        }],
+    }
+    scene.update(scene_over)
+    return {
+        "id": "three",
+        "acts": [{"id": "a1", "goal": "g", "scenes": [
+            scene,
+            {"id": "s2", "name": "剧院", "ending": "e"},
+        ]}],
+        "endings": {"e": "完"},
+    }
+
+
+def test_three_layer_scene_compiles():
+    story = S.compile_dict(_three_layer_story())
+    scene = story.scene("s1")
+    assert [it.id for it in scene.interactables] == ["student", "poster"]
+    student = scene.interactable("student")
+    assert student.type == "npc"
+    assert student.label == "学生"
+    assert student.memory is None                 # 简单 NPC
+    assert student.topics[0].id == "论文"
+    poster = scene.interactable("poster")
+    assert poster.type == "object"
+    assert poster.actions[0]["id"] == "buy_ticket"
+
+
+def test_interactable_npc_is_visible_through_story_npc_api():
+    story = S.compile_dict(_three_layer_story())
+    npc = story.npc("student", "s1")
+    assert npc["name"] == "学生"
+    assert npc["voice"] == "叽叽喳喳"
+    assert npc["topics"][0]["id"] == "论文"
+
+
+def test_important_npc_is_distinguished_only_by_memory_field():
+    raw = _three_layer_story()
+    raw["acts"][0]["scenes"][0]["interactables"][0]["memory"] = {}
+    story = S.compile_dict(raw)
+    student = story.scene("s1").interactable("student")
+    assert student.memory == {}
+
+
+@pytest.mark.parametrize("kind", ["container", "device", "npc2"])
+def test_interactable_type_is_closed_set(kind):
+    raw = _three_layer_story()
+    raw["acts"][0]["scenes"][0]["interactables"][1]["type"] = kind
+    with pytest.raises(S.StoryError) as exc:
+        S.compile_dict(raw)
+    assert "npc/object" in str(exc.value)
+
+
+def test_duplicate_interactable_id_is_rejected():
+    raw = _three_layer_story()
+    raw["acts"][0]["scenes"][0]["interactables"][1]["id"] = "student"
+    with pytest.raises(S.StoryError) as exc:
+        S.compile_dict(raw)
+    assert "interactable id 重复" in str(exc.value)
+
+
+def test_topic_cannot_reveal_unregistered_clue():
+    raw = _three_layer_story()
+    topic = raw["acts"][0]["scenes"][0]["interactables"][0]["topics"][0]
+    topic["reveals"] = [{"clue": "not_here"}]
+    with pytest.raises(S.StoryError) as exc:
+        S.compile_dict(raw)
+    assert "未登记的线索" in str(exc.value)
+
+
 # ---------- 编译期校验（写错要炸） ----------
 
 
@@ -277,6 +416,51 @@ def test_conditional_exit_is_supported():
     story = S.compile_dict(raw)
     edge = story.outgoing("s1")[0]
     assert edge.when == C.Talked("student", "论文")
+
+
+def test_exit_visibility_is_separate_from_traversal_condition():
+    raw = _base()
+    raw["acts"][0]["scenes"][0]["exits"] = [{
+        "to": "s2",
+        "visible_if": {"flag": "route:known"},
+        "when": {"item": "钥匙"},
+    }]
+    story = S.compile_dict(raw)
+    edge = story.outgoing("s1")[0]
+    assert edge.visible_if == C.Flag("route:known")
+    assert edge.when == C.Item("钥匙")
+
+    hidden = C.Context(world=C.World(items={"钥匙"}))
+    assert story.available("s1", hidden) == []
+
+    known = C.Context(world=C.World(
+        flags={"route:known"}, items={"钥匙"}))
+    assert story.available("s1", known) == [edge]
+
+
+def test_bad_exit_visibility_is_rejected_at_compile_time():
+    raw = _base()
+    raw["acts"][0]["scenes"][0]["exits"] = [{
+        "to": "s2",
+        "visible_if": {"teleport": "moon"},
+    }]
+    with pytest.raises(S.StoryError) as exc:
+        S.compile_dict(raw)
+    assert "visible_if" in str(exc.value)
+
+
+def test_clue_visibility_and_investigation_condition_are_parsed():
+    raw = _base()
+    raw["acts"][0]["scenes"][0]["clues"] = [{
+        "id": "hidden_note",
+        "text": "抽屉背板后有刻字。",
+        "visible_if": {"flag": "desk:opened"},
+        "when": {"flag": "light:on"},
+    }]
+    story = S.compile_dict(raw)
+    clue = story.scene("s1").clues[0]
+    assert clue.visible_if == C.Flag("desk:opened")
+    assert clue.when == C.Flag("light:on")
 
 
 def test_non_check_exit_has_no_check():

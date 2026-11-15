@@ -2,9 +2,9 @@
 
 import pytest
 
-from core import combat, db, easy_roster, story, turn_flow
+from core import combat, db, roster, story
 from core.session import Gate
-from cyberpunk import dice, easy
+from cyberpunk import dice
 
 
 @pytest.fixture()
@@ -13,11 +13,9 @@ def net(monkeypatch):
     gate = Gate(c)
     camp = gate.start_new("g1", "歌剧院之夜", scenario="opera")
     gate.resume("g1")
-    _card = dict(easy.templates()[0])
-    _card["cyber"] = list(_card.get("cyber") or []) + ["交互接口"]  # 网行前置
-    easy_roster.save(c, "g1", "u1", _card)
-    monkeypatch.setattr(turn_flow, "CONN", c)
-    monkeypatch.setattr(turn_flow, "GATE", gate)
+    _card = roster.build(template="独狼", name="肆拾")
+    _card.setdefault("state", {})["cyber"] = ["交互接口"]  # 网行前置
+    roster.save(c, "g1", "u1", _card)
     gate.set_scene(camp.id, "a3.church")
     yield c, gate, camp
     c.close()

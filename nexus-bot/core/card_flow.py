@@ -10,10 +10,10 @@ from __future__ import annotations
 import json
 import re as _re
 
-from core import backup, easy_roster, events, growth, hazards, llm, party, roster
+from core import backup, events, growth, hazards, llm, party, roster
 from core.runtime import CONN, GATE
 from core.session import Mode
-from cyberpunk import checks, commands, cyber_bonus, dice, easy
+from cyberpunk import checks, commands, cyber_bonus, dice
 from cyberpunk.characters import Character
 
 ACTIONS = {"create", "modify", "show", "chat"}
@@ -39,7 +39,6 @@ SYSTEM = """你是 Cyberpunk RED 跑团机器人的建卡助手。
   "skill_overrides": {{"手枪": 6}},
   "stat_changes": {{"REF": 8}},
   "skill_changes": {{"潜行": 4}},
-  "perks": ["俊美"],
   "reply": "对玩家说的话（纯文本，中文，2 句以内）"}}
 
 - 玩家要一张新卡 → action=create
@@ -103,10 +102,7 @@ def looks_meta(text: str, group_id: str = "", user_id: str = "") -> bool:
 def templates_text() -> str:
     return (
         roster.template_menu()
-        + "\n\n直接说「给我一个角色，独狼」就按模板建；说「模板」可看两套清单。"
-        + "\n\n"
-        + easy.format_list()
-        + "\n\n简易版卡比核心书少一半规则，适合随便玩一局；领取说「认领 火炬」。"
+        + "\n\n直接说「给我一个角色，独狼」就按模板建；认领职业说「认领 独狼」。"
     )
 
 
@@ -209,13 +205,12 @@ def _plain_command(group_id: str, user_id: str, text: str) -> str | None:
 
     m = _re.match(r"^(?:开打|fight)\s*(.*)$", body)
     if m:
-        from cyberpunk import names as _n  # noqa: F401
-        # 走 turn_flow.encounter_text：遭遇被整段跳过时也会按 on_win 推进。
-        from core import turn_flow as _tf
+        from core import combat as _cbt
 
         st = GATE.state(group_id)
         camp = st.campaign
-        return _tf.encounter_text(
+        return _cbt.start_text(
+            CONN,
             group_id,
             m.group(1),
             campaign_id=camp.id if camp else None,
@@ -245,7 +240,7 @@ def _plain_command(group_id: str, user_id: str, text: str) -> str | None:
     _back = _backup_commands(group_id, user_id, body)
     if _back is not None:
         return _back
-    # 商店：货架 / 买 / 卖 / 穿脱护甲。战斗内由 turn_flow 拦。
+    # 商店：货架 / 买 / 卖 / 穿脱护甲。战斗内由战斗层拦。
     if _re.fullmatch(r"/?(?:商店|货架|夜市|买什么|shop)", body):
         from core import shop_flow as _shop
 
@@ -310,10 +305,7 @@ async def handle(
         return None
 
     # 斜杠可有可无：群里没人愿意敲 /模板，直接说「模板」也得认。
-    if WANTS_CARD.search(text) and (
-        roster.get(CONN, group_id, user_id)
-        or easy_roster.get(CONN, group_id, user_id)
-    ):
+    if WANTS_CARD.search(text) and roster.get(CONN, group_id, user_id):
         return (
             "你已经有卡了。要重做就说「重做角色」，想留着就接着用；"
             "看卡面发「档案」。"
@@ -351,7 +343,6 @@ async def handle(
                 concept=str(plan.get("concept") or ""),
                 stat_swaps=plan.get("stat_swaps") or [],
                 skill_overrides=_clean_skills(plan.get("skill_overrides") or {})[0],
-                perks=plan.get("perks") or [],
             )
         except roster.RuleError as exc:
             return f"这张卡不合规（{exc}）。换个说法我再试一次。"
@@ -380,12 +371,18 @@ def claim(group_id, user_id, want):
     """第一步：先给看卡，等「确认」再落库。"""
     want = (want or "").strip()
     if not want:
-        return "用法：认领 火炬（先看「模板」）"
-    tpl = easy.get(want)
-    if tpl is None:
-        return "没有「" + want + "」这张卡。可用：" + "、".join(easy.names())
-    _set_pending(group_id, user_id, tpl["name"])
-    return easy.format_card(tpl) + '\n\n' + "要这张的话回「确认」；不满意就「换一个」，或者「取消」。"
+        return "用法：认领 独狼（先看「模板」）"
+    try:
+        roster.template_by_name(want)
+    except roster.RuleError:
+        return "没有「" + want + "」这个职业。可用：" + roster.template_menu()
+    _set_pending(group_id, user_id, want)
+    try:
+        preview = roster.build(template=want, name=want)
+    except roster.RuleError as exc:
+        return f"这张卡不合规（{exc}）。"
+    return (roster.render_card(preview) + '\n\n'
+            + "要这个职业的话回「确认」；不满意就「换一个」，或者「取消」。")
 
 
 def confirm_claim(group_id, user_id):
@@ -393,13 +390,13 @@ def confirm_claim(group_id, user_id):
     name = pending_claim(group_id, user_id)
     if not name:
         return None
-    tpl = easy.get(name)
-    if tpl is None:
-        _drop_pending(group_id, user_id)
-        return "「" + name + "」这张模板找不到了，重新说「模板」看看。"
     _drop_pending(group_id, user_id)
-    card = easy_roster.save(CONN, group_id, user_id, tpl, name=None)
-    return easy.format_card(card) + '\n\n' + "想改名就说「把名字改成 XX」；「档案」随时看卡。"
+    try:
+        card = roster.build(template=name, name=name)
+    except roster.RuleError as exc:
+        return f"这张卡不合规（{exc}）。"
+    roster.save(CONN, group_id, user_id, card)
+    return roster.render_card(card) + '\n\n' + "想改名就说「把名字改成 XX」；「档案」随时看卡。"
 
 
 def cancel_claim(group_id, user_id):
@@ -422,10 +419,7 @@ def sheet(group_id: str, user_id: str) -> str:
     if card is not None:
         hp_max = roster.derived_of(card)["HP"]
         return roster.render_card(card) + "\n" + growth.render_state(card, hp_max)
-    easy_card = easy_roster.get(CONN, group_id, user_id)
-    if easy_card is not None:
-        return easy.format_card(easy_card)
-    return "你还没有卡。说「给我一个角色」，或「认领 火炬」。"
+    return "你还没有卡。说「给我一个角色」，或「认领 独狼」。"
 
 
 def record(group_id: str, n: int = 5) -> str:
@@ -453,54 +447,20 @@ def check(
     # 多人协作检定：若挂着队友的补充技能 +1（full.txt:11811-11817），这次检定就消费掉。
     # 读走即删，仅一次、不叠加。辅助者本人帮人时这里通常为空，不会误消费。
     helper_note = ""
-    try:
-        from core.turn_flow import pop_helper_bonus
-        helper = pop_helper_bonus(group_id, user_id)
-        if helper is not None:
-            mods = mods + (int(helper["bonus"]),)
-            helper_note = ("\n（补充技能：" + str(helper["source"]) + " 协助，"
-                           + str(helper["skill"] or "相关技能") + " +1，full.txt:11811）")
-    except Exception:  # noqa: BLE001  消费失败时不阻断正常检定
-        helper_note = ""
 
     # 义体加成：已装的赛博组件（RED 义体）给这次检定加修正（规则书依据见
-    # docs/待办缺口.md 复核节）。easy / RED 两分支共用；一个玩家只有一张卡。
+    # docs/待办缺口.md 复核节）。
     cyber_note = ""
-    cc = easy_roster.get(CONN, group_id, user_id)
-    if cc is None:
-        cc = roster.get(CONN, group_id, user_id)
+    cc = roster.get(CONN, group_id, user_id)
     if cc is not None:
         cb, c_notes = cyber_bonus.check_bonus(cc, skill=(skill or "").strip())
         if cb:
             mods = mods + (cb,)
             cyber_note = "（义体：" + "+".join(c_notes) + "）"
-        # 职业能力加值（简易卡 ability_bonus：制造者/战斗意识这类）
-        ab, a_notes = easy.ability_bonus(cc, skill=(skill or "").strip())
-        if ab:
-            mods = mods + (ab,)
-            cyber_note = cyber_note + "（" + "、".join(a_notes) + "）"
-
-    easy_card = easy_roster.get(CONN, group_id, user_id)
-    if easy_card is not None:
-        name, level = easy.resolve_skill(skill, easy_card.get("skills", {}))
-        if level is None:
-            return f"简易版卡上没有「{skill}」这项技能。"
-        stat = easy.skill_stat(name) or "INT"
-        stat_value = int(easy_card["stats"].get(stat, 0))
-        natural = roller.roll(10)
-        total = natural + stat_value + int(level) + sum(mods)
-        # 判定号按 RED 统一：静态 DV 检定「达到即成功」（`full.txt:11659` 例 14 过 DV13）。
-        # 书里写「平局守方胜」的是**对抗检定**（`:11583`、`:14699`），由
-        # ``checks.opposed`` 用 `>` 处理，与这里不是同一个口径。
-        ok = total >= dv
-        head = f"{'✅' if ok else '❌'} {easy_card['name']} 的「{name}」检定"
-        detail = f"1d10={natural} + {stat} {stat_value} + 技能 {level} = {total} vs DV{dv}"
-        hp = easy_card.get("hp", "?")
-        return f"{head}\n{detail}\n生命 {hp} / 重伤 {easy_card.get('wound', '?')}" + helper_note + cyber_note
 
     card = roster.get(CONN, group_id, user_id)
     if card is None:
-        return "你还没有卡。先「给我一个角色」或「认领 火炬」，再检定。"
+        return "你还没有卡。先「给我一个角色」或「认领 独狼」，再检定。"
 
     stat = commands.SKILL_STAT.get(skill)
     if stat is None:

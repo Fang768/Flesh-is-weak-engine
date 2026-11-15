@@ -142,12 +142,12 @@ def test_install_accepts_names_with_extra_spaces(conn):
 
 def test_install_still_pays_and_costs_humanity(conn):
     _pc(conn, eb=1000)
-    before = cyber_flow.humanity_of(roster.get(conn, GID, "u1"), False)
+    before = cyber_flow.humanity_of(roster.get(conn, GID, "u1"))
     cyber_flow.install(conn, GID, "u1", "安装 弹出式近战武器 电击棍",
                        roller=dice.ScriptedRoller([1, 1]))
     card = roster.get(conn, GID, "u1")
     assert growth.eb(card) == 500          # 弹出式固定 500 EB
-    assert cyber_flow.humanity_of(card, False) < before
+    assert cyber_flow.humanity_of(card) < before
 
 
 def test_install_refused_when_broke(conn):

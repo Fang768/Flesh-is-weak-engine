@@ -107,36 +107,3 @@ def test_out_of_throw_range_is_refused(conn):
                            roller=dice.ScriptedRoller([10], loop=True))
     assert "太远了" in text and "30 米" in text
     assert "手榴弹" in (roster.get(conn, GID, "u1")["gear"] or [])
-
-
-def test_turn_flow_routes_grenade(conn, monkeypatch):
-    """自由输入「扔手榴弹」由 turn_flow 直接路由，不交给模型编。"""
-    import asyncio
-
-    from core import turn_flow
-    from core.session import Gate
-
-    conn.execute(
-        "INSERT INTO campaigns(id, title, status, scene, scenario, created_at, updated_at)"
-        " VALUES (7, '测试', 'active', 'a1.opera', 'opera', 'now', 'now')"
-    )
-    conn.execute(
-        "INSERT INTO group_sessions(group_id, campaign_id, mode, updated_at)"
-        " VALUES (?, 7, 'active', 'now')",
-        (GID,),
-    )
-    roster.save(conn, GID, "u1", roster.build(template="独狼", name="阿飞"))
-    roster.add_gear(conn, GID, "u1", "手榴弹")
-    C.start(conn, GID, campaign_id=7, scene="a1.opera",
-            enemies=[{"name": "小丑", "count": 1}],
-            roller=dice.RandomRoller(1))
-    _place(conn, C.load(conn, GID), (7, 7), {"小丑": (5, 7)})
-
-    monkeypatch.setattr(turn_flow, "CONN", conn)
-    monkeypatch.setattr(turn_flow, "GATE", Gate(conn))
-    out = asyncio.run(turn_flow.handle(
-        GID, "u1", "扔手榴弹炸小丑",
-        roller=dice.ScriptedRoller([10, 4, 4, 4, 4, 4, 4], loop=True),
-    ))
-    assert out and "爆炸伤害 6D6" in out
-    assert "手榴弹" not in (roster.get(conn, GID, "u1")["gear"] or [])

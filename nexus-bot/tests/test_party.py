@@ -6,7 +6,7 @@ import pytest
 
 from cyberpunk.dice import RandomRoller
 
-from core import db, easy_roster, party, roster
+from core import db, party, roster
 
 
 @pytest.fixture()
@@ -21,14 +21,11 @@ def _two(conn, gid="qq:g1"):
     roster.save(conn, gid, "u2", roster.build(template="技工", name="乙"))
 
 
-def test_members_lists_both_kinds(conn):
+def test_members_lists_characters(conn):
     _two(conn)
-    from cyberpunk import easy as easy_rules
-
-    easy_roster.save(conn, "qq:g1", "u3", easy_rules.templates()[0])
     people = party.members(conn, "qq:g1")
-    assert [p.qq for p in people] == ["u1", "u2", "u3"]
-    assert {p.kind for p in people} == {"red", "easy"}
+    assert [p.qq for p in people] == ["u1", "u2"]
+    assert {p.kind for p in people} == {"red"}
 
 
 def test_members_scoped_to_group(conn):

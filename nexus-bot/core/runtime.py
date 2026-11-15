@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import sys
 
-from core import db, easy_roster, growth, roster
+from core import db, growth, roster
 from core.attention import AttentionBook
 from core.session import Gate
 
@@ -38,17 +38,6 @@ def migrate_starting_eb(conn=None) -> list[str]:
         for card in cards:
             if str(card.get("name")) in names:
                 roster.save(conn, group_id, card["owner_qq"], card)
-        touched.extend(names)
-
-    for group_id, in conn.execute("SELECT DISTINCT group_id FROM easy_cards"):
-        cards = easy_roster.members(conn, group_id)
-        names = growth.migrate_starting_eb(cards)
-        if not names:
-            continue
-        for card in cards:
-            owner = str(card.get("owner_qq", ""))
-            if owner and str(card.get("name")) in names:
-                easy_roster.save(conn, group_id, owner, card, card.get("name"))
         touched.extend(names)
 
     return touched

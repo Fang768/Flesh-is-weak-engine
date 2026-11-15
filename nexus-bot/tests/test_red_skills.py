@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from cyberpunk import commands, easy, names, skills
+from cyberpunk import commands, names, skills
 
 RED_FILE = (Path(__file__).resolve().parents[2]
             / "rules" / "red_core" / "data" / "skills.json")
@@ -112,9 +112,9 @@ def test_commands_still_keeps_legacy_aliases():
 
 
 def test_easy_skill_stat_prefers_red():
-    assert easy.skill_stat("藏匿&揭示物体") == "INT"
-    assert easy.skill_stat("藏匿/搜寻物品") == "INT"   # 别名也认
-    assert easy.skill_stat("长枪射击") == "REF"
+    assert skills.stat_of("藏匿&揭示物体") == "INT"
+    assert skills.stat_of("藏匿/搜寻物品") == "INT"   # 别名也认
+    assert skills.stat_of("长枪射击") == "REF"
 
 
 def test_category_and_x2_lookup():

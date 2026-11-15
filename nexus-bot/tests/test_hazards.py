@@ -120,21 +120,6 @@ def test_hp_persists_across_calls(conn):
     assert _state(conn)["hp"] < after_first
 
 
-def test_easy_card_supported(conn):
-    from core import easy_roster
-    from cyberpunk import easy as easy_rules
-
-    tpl = easy_rules.templates()[0]
-    easy_roster.save(conn, "qq:g1", "u2", tpl)
-    hz = hazards.shock(conn, "qq:g1", "u2", roller=RandomRoller(seed=16))
-    row = conn.execute(
-        "SELECT data FROM easy_cards WHERE group_id = 'qq:g1' AND owner_qq = 'u2'"
-    ).fetchone()
-    data = json.loads(row["data"])
-    assert data["hp"] == hz.hp_after
-    assert hz.hp_before == tpl["hp"]
-
-
 def test_no_card_error(conn):
     with pytest.raises(hazards.HazardError):
         hazards.shock(conn, "qq:g1", "nobody", roller=RandomRoller(seed=17))

@@ -16,8 +16,8 @@ from __future__ import annotations
 
 import pytest
 
-from core import db, easy_roster, growth, roster, cyber_flow
-from cyberpunk import cyber, dice, slots, easy
+from core import db, growth, roster, cyber_flow
+from cyberpunk import cyber, dice, slots
 
 GID = "qq:slots"
 
@@ -271,9 +271,9 @@ def test_uninstall_refund_when_profitable(conn):
 def test_uninstall_does_not_restore_humanity(conn):
     _pc(conn)
     _install(conn, "赛博义眼")
-    hum_before = cyber_flow.humanity_of(roster.get(conn, GID, "u1"), False)
+    hum_before = cyber_flow.humanity_of(roster.get(conn, GID, "u1"))
     cyber_flow.uninstall(conn, GID, "u1", "卸载 赛博义眼")
-    hum_after = cyber_flow.humanity_of(roster.get(conn, GID, "u1"), False)
+    hum_after = cyber_flow.humanity_of(roster.get(conn, GID, "u1"))
     assert hum_before == hum_after
     assert "人性不会因为卸载而恢复" in cyber_flow.uninstall(
         conn, GID, "u1", "卸载 不存在的东西") or True

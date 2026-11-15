@@ -168,3 +168,25 @@ def test_carried_text_states_the_popup_conceal_rule():
     assert "通常无法藏匿" in wc.carried(wc.find("超重型手枪"))
     # 超重型手枪本身在核心表里 conceal=False，弹出式装上去就能藏
     assert wc.find("超重型手枪")["conceal"] is False
+
+
+# ---------- 展示与按技能/类别检索（/枪 命令用） ----------
+
+
+def test_search_falls_back_to_skill_or_category():
+    """名称没命中时，按技能词（步枪）或类别词（近战）也能查。"""
+    rifles = wc.search("步枪", limit=10)
+    assert rifles and all("步枪" in str(it.get("skill") or "")
+                          or "步枪" in it["name"] for it in rifles)
+    melee = wc.search("近战", limit=10)
+    assert melee and all(it["category"] == "近战武器" for it in melee)
+
+
+def test_format_card_uses_red_shape():
+    card = wc.format_card(wc.find("中型手枪"))
+    assert "中型手枪" in card
+    assert "伤害 2D6" in card
+    assert "弹匣 12" in card
+    assert "单手" in card
+    assert "\\n" not in card
+    assert len(card.splitlines()) >= 2

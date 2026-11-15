@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from core import backup, db, roster, easy_roster
+from core import backup, db, roster
 
 
 @pytest.fixture()
@@ -26,9 +26,6 @@ def _card(**kw):
 def _seed(conn, gid="qq:g1"):
     card = _card()
     roster.save(conn, gid, "u1", card)
-    from cyberpunk import easy as easy_rules
-
-    easy_roster.save(conn, gid, "u2", easy_rules.templates()[0])
     conn.execute(
         "INSERT INTO campaigns (id, title, status, scene, scenario, created_at, updated_at)"
         " VALUES (7, '测试主线', 'active', 'act1.dock', 'demo', 'now', 'now')"
@@ -53,7 +50,7 @@ def test_export_shape(conn, tmp_path):
     assert data["schema"] == backup.SCHEMA
     assert data["campaign"]["title"] == "测试主线"
     assert len(data["characters"]) == 1
-    assert len(data["easy_cards"]) == 1
+    assert len(data["easy_cards"]) == 0
     assert len(data["clues_found"]) == 1
     assert "主线《测试主线》" in backup.counts(data)
 

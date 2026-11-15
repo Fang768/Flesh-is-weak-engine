@@ -34,10 +34,9 @@ import sqlite3
 from dataclasses import dataclass, field
 
 from cyberpunk import ammo_effect, cyber_bonus, cyber_weapon, dice
-from cyberpunk import easy as easy_rules
 from cyberpunk.crit import SERIOUS_EXTRA_DAMAGE, SERIOUS_TRIGGER_SIXES
 from cyberpunk.damage import roll_dice_full as _roll_dice_full
-from core import easy_roster, roster
+from core import roster
 from core import map as gridmap
 from core.db import now
 
@@ -366,8 +365,7 @@ def _resolve_post_hit(combat: "Combat", target: "Combatant", ammo_type: str,
     # ① 免疫：鼻滤器免毒气、防眩晕免闪光、硬化防护免 EMP
     category = ammo_effect.immunity_for(ammo_type)
     if category and target.side == "pc" and conn is not None:
-        tcard = (roster.get(conn, combat.group_id, target.owner_qq)
-                 or easy_roster.get(conn, combat.group_id, target.owner_qq))
+        tcard = roster.get(conn, combat.group_id, target.owner_qq)
         if tcard:
             from cyberpunk import immunity
 
@@ -893,9 +891,7 @@ def load(conn, group_id: str) -> Combat | None:
                 raw_stat.get("unconscious_until", c.unconscious_until))
             c.pain_editor = bool(raw_stat.get("pain_editor", c.pain_editor))
         if c.side == "pc":
-            card = roster.get(conn, group_id, c.owner_qq) or easy_roster.get(
-                conn, group_id, c.owner_qq
-            )
+            card = roster.get(conn, group_id, c.owner_qq)
             if card:
                 st = card.get("stats") or {}
                 c.ref = int(st.get("REF", c.ref))
@@ -1200,8 +1196,7 @@ def start(conn, group_id: str, *, campaign_id: int | None = None, scene: str = "
           roller: dice.Roller | None = None) -> Combat:
     roller = roller or dice.RandomRoller()
     cards = roster.members(conn, group_id)
-    easy = easy_roster.members(conn, group_id)
-    if not cards and not easy:
+    if not cards:
         raise CombatError("群里还没有角色卡，先让玩家认领/建卡。")
 
     combat = Combat(group_id=group_id, campaign_id=campaign_id, scene=scene,
@@ -1229,26 +1224,6 @@ def start(conn, group_id: str, *, campaign_id: int | None = None, scene: str = "
             dex=rules.effective_stat("DEX"),
             dodge=int(skills.get("闪避", 0)),
             body=rules.effective_stat("BODY"),
-            tags=_card_tags(card),
-        ))
-
-    for card in easy:
-        stats = card.get("stats") or {}
-        hp = int(card.get("hp") or 30)
-        skills = card.get("skills") or {}
-        combat.combatants.append(Combatant(
-            group_id=group_id,
-            owner_qq=str(card.get("owner_qq", "")),
-            name=str(card.get("name", "无名")),
-            side="pc",
-            initiative=0,
-            hp=hp,
-            max_hp=hp,
-            sp=int(card.get("sp") or DEFAULT_SP),
-            ref=int(stats.get("REF", 5)),
-            dex=int(stats.get("DEX", 5)),
-            dodge=int(skills.get("闪避", 0)),
-            body=int(stats.get("BODY", 5)),
             tags=_card_tags(card),
         ))
 
@@ -1332,15 +1307,12 @@ def start(conn, group_id: str, *, campaign_id: int | None = None, scene: str = "
             _place_combatants(combat, game)
 
     # 先攻 = 反应 + 1D10 + 加值；同值重掷（书内页 168）
-    # 加值来源：简易卡职业能力「战斗意识 +4」（easy.ability_bonus(initiative=True)）
-    # 与义体「克伦齐科夫 先攻 +2」（full.txt:9802-9805）。
+    # 加值来源：义体「克伦齐科夫 先攻 +2」（full.txt:9802-9805）。
     for c in combat.combatants:
         if c.side == "pc":
             bonus = 0
-            pc_card = (easy_roster.get(conn, group_id, c.owner_qq)
-                       or roster.get(conn, group_id, c.owner_qq))
+            pc_card = roster.get(conn, group_id, c.owner_qq)
             if pc_card:
-                bonus, _ = easy_rules.ability_bonus(pc_card, initiative=True)
                 bonus += cyber_bonus.initiative_bonus(pc_card)
             c.init_bonus = bonus
         c.initiative = roller.roll(10) + c.ref + c.init_bonus
@@ -1482,24 +1454,6 @@ def rest(conn, group_id: str) -> str:
              str(card.get("owner_qq", ""))),
         )
         healed.append(str(card.get("name") or "无名"))
-    for card in easy_roster.members(conn, group_id):
-        owner = str(card.get("owner_qq", ""))
-        data = easy_roster.get(conn, group_id, owner) or {}
-        hp = int(data.get("hp") or 0)
-        if hp <= 0:
-            continue
-        max_hp = int(data.get("max_hp") or 0)
-        if max_hp <= 0:
-            tpl = easy_rules.get(str(card.get("template") or "")) or {}
-            max_hp = int(tpl.get("hp") or hp or 30)
-        data["hp"] = max_hp
-        data["max_hp"] = max_hp
-        conn.execute(
-            "UPDATE easy_cards SET data = ?, updated_at = ?"
-            " WHERE group_id = ? AND owner_qq = ?",
-            (json.dumps(data, ensure_ascii=False), now(), group_id, owner),
-        )
-        healed.append(str(data.get("name") or card.get("name") or "无名"))
     conn.commit()
     if not healed:
         return "🩹 没有需要休整的人（或者大家都倒下了）。"
@@ -1592,18 +1546,9 @@ def _move_budget(me: "Combatant", card) -> int:
 
 
 def _scene_cards(conn, group_id: str):
-    """(owner_qq, card, is_easy)；同一人两张卡时以简易卡为准。"""
-    out = []
-    seen = set()
-    for card in easy_roster.members(conn, group_id):
-        owner = str(card.get("owner_qq") or "")
-        seen.add(owner)
-        out.append((owner, card, True))
-    for card in roster.members(conn, group_id):
-        owner = str(card.get("owner_qq") or "")
-        if owner not in seen:
-            out.append((owner, card, False))
-    return out
+    """(owner_qq, card, False)；只含 RED 角色卡。"""
+    return [(str(card.get("owner_qq") or ""), card, False)
+            for card in roster.members(conn, group_id)]
 
 
 def _saved_pos(card, map_id: str):
@@ -1644,25 +1589,19 @@ def _noncombat_positions(conn, group_id: str, game, map_id: str) -> dict[str, tu
     return positions
 
 
-def _persist_card(conn, group_id: str, user_id: str, card, is_easy: bool) -> None:
-    """把卡写回（简易卡 / RED 卡各走各的存档）。"""
-    if is_easy:
-        easy_roster.save(conn, group_id, user_id, card, card.get("name"))
-    else:
-        roster.save(conn, group_id, user_id, card)
+def _persist_card(conn, group_id: str, user_id: str, card) -> None:
+    """把 RED 卡写回。"""
+    roster.save(conn, group_id, user_id, card)
 
 
-def _save_pos(conn, group_id: str, owner: str, card, is_easy: bool,
+def _save_pos(conn, group_id: str, owner: str, card,
               map_id: str, pos: tuple[int, int],
               goal: tuple[int, int] | None) -> None:
     state = dict(card.get("state") or {})
     state["pos"] = {"map": map_id, "x": pos[0], "y": pos[1]}
     if goal is not None:
         state["pos"]["goal"] = [goal[0], goal[1]]
-    if is_easy:
-        easy_roster.set_state(conn, group_id, owner, state)
-    else:
-        roster.set_state(conn, group_id, owner, state)
+    roster.set_state(conn, group_id, owner, state)
 
 
 def scene_move(conn, group_id: str, user_id: str, text: str) -> str | None:
@@ -1679,11 +1618,9 @@ def scene_move(conn, group_id: str, user_id: str, text: str) -> str | None:
     if game is None:
         return None
     cards = _scene_cards(conn, group_id)
-    mine = next(((card, easy) for owner, card, easy in cards
-                 if owner == user_id), None)
-    if mine is None:
+    card = next((card for owner, card, _ in cards if owner == user_id), None)
+    if card is None:
         return None
-    card, is_easy = mine
     positions = _noncombat_positions(conn, group_id, game, map_id)
     start = positions.get(user_id)
     if start is None:
@@ -1700,7 +1637,7 @@ def scene_move(conn, group_id: str, user_id: str, text: str) -> str | None:
                 return "现在没有射出的抓钩。"
             gstate.pop("grapple", None)
             card["state"] = gstate
-            _persist_card(conn, group_id, user_id, card, is_easy)
+            _persist_card(conn, group_id, user_id, card)
             return "🪝 收回抓钩（不花费动作，full.txt:28355-28356）。"
         target = None
         found = re.search(r"(\d+)\s*[,， ]\s*(\d+)", body)
@@ -1724,7 +1661,7 @@ def scene_move(conn, group_id: str, user_id: str, text: str) -> str | None:
             return "飞爪手只能固定在**厚实掩体**上（低矮的不行，full.txt:28350）。"
         gstate["grapple"] = {"map": map_id, "x": target[0], "y": target[1]}
         card["state"] = gstate
-        _persist_card(conn, group_id, user_id, card, is_easy)
+        _persist_card(conn, group_id, user_id, card)
         return (f"🪝 发射抓钩，钉在 ({target[0]},{target[1]}) 的{cover_here.name}上。"
                 f"之后「攀爬绳索」不受移速惩罚（full.txt:28354）。")
 
@@ -1768,7 +1705,7 @@ def scene_move(conn, group_id: str, user_id: str, text: str) -> str | None:
     if not route:
         return "找不到通往那里的路。"
     pos = route[-1]
-    _save_pos(conn, group_id, user_id, card, is_easy, map_id, pos,
+    _save_pos(conn, group_id, user_id, card, map_id, pos,
               None if arrived else goal)
     name = str(card.get("name") or "你")
     desc = game.describe(pos)
@@ -2579,9 +2516,7 @@ def _card_of(conn, group_id: str, c: "Combatant") -> dict:
     """取这个人的角色卡（简易卡优先，再退回正式卡）；敌人没有卡就返回空 dict。"""
     if c.side != "pc":
         return {}
-    return (easy_roster.get(conn, group_id, c.owner_qq)
-            or roster.get(conn, group_id, c.owner_qq)
-            or {})
+    return roster.get(conn, group_id, c.owner_qq) or {}
 
 
 def _skill_level(conn, group_id: str, c: "Combatant", skill: str) -> int:
@@ -2623,8 +2558,7 @@ def suppress(conn, group_id: str, actor_qq: str, *,
     if slot.action:
         raise CombatError("你这回合的动作已经用过了，等下一轮。")
 
-    card = (easy_roster.get(conn, group_id, actor_qq)
-            or roster.get(conn, group_id, actor_qq))
+    card = roster.get(conn, group_id, actor_qq)
     weapon = weapon or _weapon_of(me, "自动武器") or DEFAULT_WEAPON
     if weapon not in AUTOFIRE_MAX_HITS:
         return (f"{weapon}没有全自动模式，压制不了。能压制的只有冲锋枪和"
@@ -3018,9 +2952,8 @@ def hack(conn, group_id: str, actor_qq: str, text: str, *,
     count = max(1, int(spec.get("count") or 1))
     target_word = str(spec.get("target") or "").strip()
     card = roster.get(conn, group_id, actor_qq) or {}
-    easy_card = easy_roster.get(conn, group_id, actor_qq) or {}
-    stats = dict(easy_card.get("stats") or card.get("stats") or {})
-    skills = dict(easy_card.get("skills") or card.get("skills") or {})
+    stats = dict(card.get("stats") or {})
+    skills = dict(card.get("skills") or {})
     total = (roller.roll(10) + int(stats.get("TECH") or 5)
              + int(skills.get(skill_name) or 0)
              + me.wound_penalty + modifier_for(combat, me))
@@ -3071,9 +3004,8 @@ def _net_validate(combat: Combat, actor_qq: str) -> Combatant:
 def _net_total(conn, group_id: str, combat: Combat, me: Combatant,
                skill_name: str, roller) -> int:
     card = roster.get(conn, group_id, me.owner_qq) or {}
-    easy_card = easy_roster.get(conn, group_id, me.owner_qq) or {}
-    stats = dict(easy_card.get("stats") or card.get("stats") or {})
-    skills = dict(easy_card.get("skills") or card.get("skills") or {})
+    stats = dict(card.get("stats") or {})
+    skills = dict(card.get("skills") or {})
     return (roller.roll(10) + int(stats.get("TECH") or 5)
             + int(skills.get(skill_name) or 0)
             + me.wound_penalty + modifier_for(combat, me))
@@ -3083,8 +3015,7 @@ def _net_defense(conn, group_id: str, me: Combatant,
                  skill_name: str, roller) -> int:
     """黑冰攻击时的防守方：用交互界面代理（本引擎里是电子/安全技术等级）。"""
     card = roster.get(conn, group_id, me.owner_qq) or {}
-    easy_card = easy_roster.get(conn, group_id, me.owner_qq) or {}
-    skills = dict(easy_card.get("skills") or card.get("skills") or {})
+    skills = dict(card.get("skills") or {})
     return roller.roll(10) + int(skills.get(skill_name) or 0)
 
 
@@ -3147,8 +3078,7 @@ def net_action(conn, group_id: str, actor_qq: str, text: str, *,
         dv = int(access.get("dv") or 8)
         # 网行必须靠交互接口（full.txt:871「插上交互接口」、:2173「用交互接口
         # 进入网络建筑」）。没装就插不进去——这是 C 类里唯一有硬规则的。
-        net_card = (roster.get(conn, group_id, me.owner_qq)
-                    or easy_roster.get(conn, group_id, me.owner_qq))
+        net_card = roster.get(conn, group_id, me.owner_qq)
         if net_card is not None and not cyber_bonus.has_cyberware(net_card, "交互接口"):
             return (f"🔌 {me.name} 没有交互接口（Interface Plug），插不进网络——"
                     f"先装一个（full.txt:871、:2173）。")
@@ -3256,8 +3186,7 @@ def has_sandy(conn, group_id: str, owner_qq: str) -> bool:
     """这张卡装没装桑德维斯坦。"""
     from cyberpunk import cyber_bonus
 
-    card = roster.get(conn, group_id, owner_qq) or easy_roster.get(
-        conn, group_id, owner_qq)
+    card = roster.get(conn, group_id, owner_qq)
     return cyber_bonus.has_cyberware(card, SANDY_NAME) if card else False
 
 
@@ -3403,8 +3332,7 @@ def act(conn, group_id: str, user_id: str, text: str, *,
             return "这回合已经跑过了。"
         slot.action = True
         slot.extra_move = True
-        run_card = easy_roster.get(conn, group_id, me.owner_qq) or roster.get(
-            conn, group_id, me.owner_qq)
+        run_card = roster.get(conn, group_id, me.owner_qq)
         skates = cyber_bonus.run_bonus_cells(run_card) if run_card else 0
         lines.append(f"🏃 {me.name} 跑起来：本轮多一次移动。")
         if skates:
@@ -3425,8 +3353,7 @@ def act(conn, group_id: str, user_id: str, text: str, *,
         slot.action = True
         lines.append(reply)
     elif "抓钩" in body or "飞爪" in body:
-        card_now = (easy_roster.get(conn, group_id, me.owner_qq)
-                    or roster.get(conn, group_id, me.owner_qq))
+        card_now = roster.get(conn, group_id, me.owner_qq)
         if not (card_now and cyber_bonus.has_grapple(card_now)):
             return f"{me.name} 身上没装飞爪手（赛博臂改造，full.txt:28348）。"
         state_now = dict((card_now.get("state") or {}))
@@ -3436,10 +3363,7 @@ def act(conn, group_id: str, user_id: str, text: str, *,
                 return f"{me.name} 现在没有射出的抓钩。"
             state_now.pop("grapple", None)
             card_now["state"] = state_now
-            if easy_roster.get(conn, group_id, me.owner_qq):
-                easy_roster.save(conn, group_id, me.owner_qq, card_now, card_now.get("name"))
-            else:
-                roster.save(conn, group_id, me.owner_qq, card_now)
+            roster.save(conn, group_id, me.owner_qq, card_now)
             lines.append(f"🪝 {me.name} 收回抓钩（不花费动作）。")
         else:
             # 发射抓钩 = 一个动作（`:28349`）。
@@ -3473,10 +3397,7 @@ def act(conn, group_id: str, user_id: str, text: str, *,
             slot.action = True
             state_now["grapple"] = {"map": combat.map_id, "x": target[0], "y": target[1]}
             card_now["state"] = state_now
-            if easy_roster.get(conn, group_id, me.owner_qq):
-                easy_roster.save(conn, group_id, me.owner_qq, card_now, card_now.get("name"))
-            else:
-                roster.save(conn, group_id, me.owner_qq, card_now)
+            roster.save(conn, group_id, me.owner_qq, card_now)
             lines.append(f"🪝 {me.name} 花一个动作射出抓钩，钉在 ({target[0]},{target[1]})"
                          f" 的{cover_here.name}上。之后「攀爬绳索」不受移速惩罚"
                          f"（full.txt:28354）。")
@@ -3528,10 +3449,8 @@ def act(conn, group_id: str, user_id: str, text: str, *,
                     return (f"({goal[0]},{goal[1]}) 那格立着掩体，人站不进去；"
                             "躲到它旁边，或者先把掩体打烂。")
                 return f"({goal[0]},{goal[1]}) 走不过去（{game.terrain_name(goal)}）。"
-            budget = _move_budget(me, easy_roster.get(conn, group_id, me.owner_qq)
-                                 or roster.get(conn, group_id, me.owner_qq))
-            move_card = easy_roster.get(conn, group_id, me.owner_qq) or roster.get(
-                conn, group_id, me.owner_qq)
+            budget = _move_budget(me, roster.get(conn, group_id, me.owner_qq))
+            move_card = roster.get(conn, group_id, me.owner_qq)
             # 移动方式（full.txt:14488）：攀爬 / 跳跃每格花费 ×2；
             # 攀爬脚（:10382）/ 跳跃增强（:10388）各自豁免回 ×1。
             mode = ("climb" if any(w in body for w in _CLIMB_WORDS)
@@ -3606,8 +3525,7 @@ def grenades(card) -> list[str]:
 
 
 def _spend_gear(conn, group_id: str, owner_qq: str, item: str) -> bool:
-    return (easy_roster.remove_gear(conn, group_id, owner_qq, item)
-            or roster.remove_gear(conn, group_id, owner_qq, item))
+    return roster.remove_gear(conn, group_id, owner_qq, item)
 
 
 def throw_grenade(conn, group_id: str, actor_qq: str, text: str = "", *,
@@ -3630,8 +3548,7 @@ def throw_grenade(conn, group_id: str, actor_qq: str, text: str = "", *,
     if slot.action:
         raise CombatError("你这回合的动作已经用过了，等下一轮。")
 
-    card = (easy_roster.get(conn, group_id, actor_qq)
-            or roster.get(conn, group_id, actor_qq))
+    card = roster.get(conn, group_id, actor_qq)
     held = grenades(card)
     if not held:
         return (f"🧨 {me.name} 身上没有手榴弹（装备里没有「手榴弹 / 手雷」）。"
@@ -3963,7 +3880,7 @@ def _encounter_groups(
     enc = (data.get("scenes", {}).get(scene_id) or {}).get("encounter")
     if not enc:
         return None
-    pc = max(1, len(roster.members(conn, group_id)) + len(easy_roster.members(conn, group_id)))
+    pc = max(1, len(roster.members(conn, group_id)))
     statuses = _actor_status(conn, campaign_id)
     script_bank = {str(k): v for k, v in (data.get("scripts") or {}).items()}
     script_bank.update({str(k): v for k, v in (enc.get("scripts") or {}).items()})

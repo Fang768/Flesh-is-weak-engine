@@ -242,7 +242,7 @@ def _handle_intent(
         if intent in (Intent.START, Intent.RESUME):
             title = state.campaign.title if state.campaign else ""
             return Step(reply=f"已经在跑《{title}》了。说「暂停」或「结束」。")
-        # 跑团进行中的普通发言 → 交给回合层（turn_flow）
+        # 跑团进行中的普通发言 → 交给回合层（engine/drama.py）
         return Step(pass_through=True)
 
     if intent not in (Intent.START, Intent.RESUME):

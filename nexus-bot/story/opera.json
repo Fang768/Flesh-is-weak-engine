@@ -105,19 +105,17 @@
           "id": "a1.students",
           "name": "公交站与六名学生",
           "text": "公交站贴着一张招摇的海报：与爱乐吸血鬼共赴歌剧院之夜。日期是明天晚上，底下附着一个花园小地的链接，还有一行着装要求：旧世界遇见新世界——戏剧、性感、黑天鹅绒、危险。\n\n六名学生挤在站台下等车，全都在聊那场演出。\n\n「有一半时间整场演出就是一场华丽的狂欢。」「吸血鬼？我为什么要见那些吸脖子的怪人。」「我听说吸血鬼自己也在担心那些失踪的女人。」\n\n其中一个抱着论文夹的女生骂骂咧咧：「我那导师就是不理我那封该死的邮件。」",
-          "npcs": [
-            {
-              "key": "student",
-              "name": "学生",
-              "voice": "叽叽喳喳、爱八卦、说一半就跑去赶车",
-              "knows": [
-                "心理学导师亨特弗从来不回论文邮件",
-                "亨特弗的办公室在社科楼四楼，门总是锁着",
-                "演出是本周最大的事，吸血鬼的秀很时尚"
-              ]
-            }
-          ],
           "clues": [
+            {
+              "id": "students_paper",
+              "text": "抱着论文的学生说，心理学导师亨特弗从来不回她的论文邮件；他的办公室在社科楼四楼，门总是锁着。",
+              "keywords": [
+                "论文",
+                "导师",
+                "亨特弗",
+                "社科楼"
+              ]
+            },
             {
               "id": "students_vamp",
               "text": "「街上是有消息说吸血鬼也同样担心那些失踪的女性。」",
@@ -141,24 +139,94 @@
               ]
             }
           ],
-          "actions": [
+          "interactables": [
             {
-              "id": "buy_ticket",
-              "label": "按海报的链接买票（一口价）",
-              "trigger": ["买票", "购票", "门票", "海报"],
-              "steps": [
-                {"op": "charge", "eb": 50},
-                {"op": "grant", "item": "演出票"},
-                {"op": "record", "kind": "note", "text": "从海报的链接买了演出票"}
+              "id": "student",
+              "type": "npc",
+              "label": "学生",
+              "keywords": [
+                "学生",
+                "公交站",
+                "论文"
+              ],
+              "voice": "叽叽喳喳、爱八卦、说一半就跑去赶车",
+              "personality": "怕惹事，但爱聊八卦",
+              "knows": [
+                "心理学导师亨特弗从来不回论文邮件",
+                "亨特弗的办公室在社科楼四楼，门总是锁着",
+                "演出是本周最大的事，吸血鬼的秀很时尚"
+              ],
+              "topics": [
+                {
+                  "id": "论文",
+                  "label": "追问导师为什么不回邮件",
+                  "keywords": [
+                    "导师",
+                    "邮件",
+                    "论文",
+                    "亨特弗"
+                  ],
+                  "reveals": [
+                    {"clue": "students_paper"}
+                  ],
+                  "sets": [
+                    {"talked": {"npc": "student", "topic": "论文"}}
+                  ]
+                },
+                {
+                  "id": "吸血鬼",
+                  "label": "打听吸血鬼和失踪案",
+                  "keywords": [
+                    "吸血鬼",
+                    "担心",
+                    "街上有消息"
+                  ],
+                  "check": {"skill": "街头智慧", "dv": 13},
+                  "reveals": [
+                    {"clue": "students_vamp"}
+                  ],
+                  "sets": [
+                    {"talked": {"npc": "student", "topic": "吸血鬼"}}
+                  ]
+                },
+                {
+                  "id": "演出",
+                  "label": "问那场歌剧院演出",
+                  "keywords": [
+                    "派对",
+                    "演出",
+                    "时尚"
+                  ],
+                  "check": {"skill": "察言观色", "dv": 13},
+                  "reveals": [
+                    {"clue": "students_party"}
+                  ],
+                  "sets": [
+                    {"talked": {"npc": "student", "topic": "演出"}}
+                  ]
+                }
               ]
             },
             {
-              "id": "enter_opera",
-              "label": "检票进场",
-              "when": {"item": "演出票"},
-              "steps": [
-                {"op": "take", "item": "演出票"},
-                {"op": "move", "to": "a1.opera"}
+              "id": "poster",
+              "type": "object",
+              "label": "演出海报",
+              "keywords": [
+                "海报",
+                "门票",
+                "链接"
+              ],
+              "actions": [
+                {
+                  "id": "buy_ticket",
+                  "label": "按海报的链接买票（一口价）",
+                  "trigger": ["买票", "购票", "门票", "海报"],
+                  "steps": [
+                    {"op": "charge", "eb": 50},
+                    {"op": "grant", "item": "演出票"},
+                    {"op": "record", "kind": "note", "text": "从海报的链接买了演出票"}
+                  ]
+                }
               ]
             }
           ],
@@ -167,7 +235,10 @@
             {
               "to": "a1.opera",
               "label": "都拿到票了，进场吧",
-              "when": {"item": "演出票"}
+              "when": {"item": "演出票"},
+              "steps": [
+                {"op": "take", "item": "演出票"}
+              ]
             },
             {
               "to": "a2.office",
@@ -354,21 +425,110 @@
           "name": "办公室内",
           "text": "门开了。办公桌、衣柜、一个小冰箱。看上去只是一个普通讲师的办公室——但空气里有股说不出来的甜腥味。",
           "npcs": [],
-          "actions": [
+          "interactables": [
             {
-              "id": "loot_fridge",
-              "label": "把冰箱里的东西装走",
-              "when": {"clue": "office_head"},
-              "trigger": ["装走", "带走", "拿走", "收走", "冰箱"],
-              "steps": [
-                {"op": "grant", "item": "人头", "kind": "quest"},
-                {"op": "grant", "item": "伏特加", "kind": "quest"},
-                {"op": "grant", "item": "血腥玛丽混合物", "kind": "quest"},
-                {"op": "grant", "item": "腌芦笋", "kind": "quest"},
-                {"op": "grant", "item": "磨砂玻璃", "kind": "quest"},
-                {"op": "record", "kind": "note", "text": "把冰箱里的东西都装走了（playbook_opera.txt:81）"}
+              "id": "desk",
+              "type": "object",
+              "label": "办公桌",
+              "keywords": [
+                "桌子",
+                "桌面",
+                "相框",
+                "照片"
+              ],
+              "actions": [
+                {
+                  "id": "search_desk",
+                  "label": "查看桌上的相框（觉察 DV9）",
+                  "trigger": ["查看桌子", "相框", "照片"],
+                  "steps": [
+                    {"op": "roll", "skill": "觉察", "dv": 9},
+                    {"op": "reveal", "ref": "clue:office_photo", "when": "success"},
+                    {"op": "mark", "kind": "clue", "id": "office_photo", "when": "success"}
+                  ]
+                }
               ]
             },
+            {
+              "id": "wardrobe",
+              "type": "object",
+              "label": "衣柜",
+              "keywords": [
+                "衣柜",
+                "小丑服",
+                "制服"
+              ],
+              "actions": [
+                {
+                  "id": "search_wardrobe",
+                  "label": "检查衣柜后面（觉察 DV13）",
+                  "trigger": ["检查衣柜", "翻衣柜", "小丑服", "制服"],
+                  "steps": [
+                    {"op": "roll", "skill": "觉察", "dv": 13},
+                    {"op": "reveal", "ref": "clue:office_costume", "when": "success"},
+                    {"op": "mark", "kind": "clue", "id": "office_costume", "when": "success"}
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "fridge",
+              "type": "object",
+              "label": "迷你冰箱",
+              "keywords": [
+                "冰箱",
+                "人头",
+                "伏特加"
+              ],
+              "actions": [
+                {
+                  "id": "search_fridge",
+                  "label": "查看冰箱（觉察 DV13）",
+                  "trigger": ["查看冰箱", "检查冰箱"],
+                  "steps": [
+                    {"op": "roll", "skill": "觉察", "dv": 13},
+                    {"op": "reveal", "ref": "clue:office_fridge", "when": "success"},
+                    {"op": "mark", "kind": "clue", "id": "office_fridge", "when": "success"}
+                  ]
+                },
+                {
+                  "id": "open_fridge_muscle",
+                  "label": "用运动硬掰开冰箱（DV13）",
+                  "trigger": ["掰开", "强行", "运动", "冰箱"],
+                  "steps": [
+                    {"op": "roll", "skill": "运动", "dv": 13},
+                    {"op": "reveal", "ref": "clue:office_head", "when": "success"},
+                    {"op": "mark", "kind": "clue", "id": "office_head", "when": "success"}
+                  ]
+                },
+                {
+                  "id": "open_fridge_lockpick",
+                  "label": "撬开冰箱的锁（DV9）",
+                  "trigger": ["撬开", "撬锁", "冰箱"],
+                  "steps": [
+                    {"op": "roll", "skill": "撬锁", "dv": 9},
+                    {"op": "reveal", "ref": "clue:office_head", "when": "success"},
+                    {"op": "mark", "kind": "clue", "id": "office_head", "when": "success"}
+                  ]
+                },
+                {
+                  "id": "loot_fridge",
+                  "label": "把冰箱里的东西装走",
+                  "when": {"clue": "office_head"},
+                  "trigger": ["装走", "带走", "拿走", "收走", "冰箱"],
+                  "steps": [
+                    {"op": "grant", "item": "人头", "kind": "quest"},
+                    {"op": "grant", "item": "伏特加", "kind": "quest"},
+                    {"op": "grant", "item": "血腥玛丽混合物", "kind": "quest"},
+                    {"op": "grant", "item": "腌芦笋", "kind": "quest"},
+                    {"op": "grant", "item": "磨砂玻璃", "kind": "quest"},
+                    {"op": "record", "kind": "note", "text": "把冰箱里的东西都装走了（playbook_opera.txt:81）"}
+                  ]
+                }
+              ]
+            }
+          ],
+          "actions": [
             {
               "id": "return_head",
               "label": "把人头还给芭芭拉·达尔",
@@ -378,24 +538,6 @@
                 {"op": "take", "item": "人头"},
                 {"op": "mark", "kind": "flag", "id": "favor:barbara"},
                 {"op": "record", "kind": "note", "text": "把肯尼思的头还给了芭芭拉·达尔，她欠你们一份人情"}
-              ]
-            },
-            {
-              "id": "open_fridge_muscle",
-              "label": "用运动硬掰开冰箱（DV13）",
-              "trigger": ["掰开", "强行", "运动", "冰箱"],
-              "steps": [
-                {"op": "roll", "skill": "运动", "dv": 13},
-                {"op": "reveal", "ref": "clue:office_head", "when": "success"}
-              ]
-            },
-            {
-              "id": "open_fridge_lockpick",
-              "label": "撬开冰箱的锁（DV9）",
-              "trigger": ["撬开", "撬锁", "冰箱"],
-              "steps": [
-                {"op": "roll", "skill": "撬锁", "dv": 9},
-                {"op": "reveal", "ref": "clue:office_head", "when": "success"}
               ]
             }
           ],

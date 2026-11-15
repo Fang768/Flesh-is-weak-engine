@@ -1,6 +1,6 @@
 """多人同场：在场名单、轮流顺序、协助加成。
 
-* **在场名单**：这群里所有还留着角色卡的人（核心书卡 + 简易版卡），按入团顺序排。
+* **在场名单**：这群里所有还留着 RED 角色卡的人，按入团顺序排。
 * **轮流顺序**：每有人完成一次行动（检定/攻击/线索/环境伤害），指针前进一格；
   只是提示「现在轮到谁」，不阻止别人说话。
 数据落库（`party_turns` 表），重启后顺序不丢。
@@ -47,16 +47,6 @@ def _rows(conn: sqlite3.Connection, group_id: str) -> list[Member]:
                 hp=_opt(state.get("hp")),
                 max_hp=_opt(state.get("max_hp")),
             )
-        )
-    for row in conn.execute(
-        "SELECT owner_qq, name, data FROM easy_cards WHERE group_id = ?"
-        " ORDER BY created_at, rowid",
-        (str(group_id),),
-    ).fetchall():
-        data = json.loads(row["data"] or "{}")
-        hp = _opt(data.get("hp"))
-        out.append(
-            Member(qq=str(row["owner_qq"]), name=str(row["name"]), kind="easy", hp=hp, max_hp=hp)
         )
     return out
 
@@ -140,7 +130,7 @@ def advance(conn: sqlite3.Connection, group_id: str, actor_qq: str) -> Member | 
 def status_text(conn: sqlite3.Connection, group_id: str) -> str:
     people = _rows(conn, group_id)
     if not people:
-        return "群里还没有角色卡。先「认领 火炬」或「给我一个角色」。"
+        return "群里还没有角色卡。先「给我一个角色」建一张。"
     order, idx, rnd = _load(conn, group_id)
     cur = order[idx] if order else None
     lines = [f"👥 在场 {len(people)} 人（第 {rnd} 轮）"]

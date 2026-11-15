@@ -6,7 +6,7 @@
 2. **其它群消息** → 只记一行 ``chat`` 事件（留存 7 天 / 每群 200 条），
    **不进模型上下文**，也不回复。
 
-以后接回合（`core.turn`）时，入口也是这里：`gate_flow` 返回 ``pass_through``
+以后接回合（`engine/drama.py`）时，入口也是这里：`gate_flow` 返回 ``pass_through``
 就把话交给玩法层。
 """
 
@@ -20,7 +20,7 @@ from nonebot.rule import Rule
 from nonebot import on_command
 from nonebot.params import CommandArg
 
-from core import card_flow, dedupe, events, gate_flow, turn_flow
+from core import card_flow, dedupe, events, gate_flow
 from core.locks import group_lock
 from core.runtime import ATTENTION, CONN, GATE
 from core.session import Mode
@@ -110,7 +110,8 @@ async def _(bot: Bot, event: GroupMessageCreateEvent):
             if card_flow.looks_meta(text, gid, uid):
                 reply = await card_flow.handle(gid, uid, text, force=True)
             else:
-                reply = await turn_flow.handle(gid, uid, text)
+                reply = ("🎲 回合玩法正在重构（新剧情状态机接入中）。"
+                         "先把「检定 …」「开打」「攻击」这些命令跑通。")
         elif card_flow.looks_meta(text, gid, uid):
             # 空闲态只接系统类请求（建卡/认领/档案…），
             # 闲聊不进模型——窗口还开着，别把每句话都喂给 LLM。
@@ -302,15 +303,15 @@ async def _(bot: Bot, event: GroupMessageCreateEvent, arg=CommandArg()):
         return
     if not _first_time(event):
         return
-    from core import turn_flow
+    from core import combat
 
     gid = group_key(event)
     state = GATE.state(gid)
     await _send(
         bot,
         event,
-        # 走 encounter_text：遭遇被整段跳过时也会按 on_win 推进场景。
-        turn_flow.encounter_text(
+        combat.start_text(
+            CONN,
             gid,
             str(arg),
             campaign_id=state.campaign.id if state.campaign else None,
@@ -325,7 +326,7 @@ async def _(bot: Bot, event: GroupMessageCreateEvent, arg=CommandArg()):
         return
     if not _first_time(event):
         return
-    from core import combat, turn_flow
+    from core import combat
 
     gid = group_key(event)
     target, skill = combat.parse_attack_arg(str(arg))
@@ -336,8 +337,7 @@ async def _(bot: Bot, event: GroupMessageCreateEvent, arg=CommandArg()):
     except combat.CombatError as exc:
         await _send(bot, event, str(exc))
         return
-    tail = turn_flow.aftermath(gid)
-    await _send(bot, event, f"{text}\n\n{tail}" if tail else text)
+    await _send(bot, event, text)
 
 
 @_battle.handle()
@@ -391,10 +391,23 @@ async def _(bot: Bot, event: GroupMessageCreateEvent):
         return
     if not _first_time(event):
         return
-    from core import turn_flow
+    from core import growth, roster
 
     gid = group_key(event)
-    await _send(bot, event, turn_flow.favor_status(gid, event.author.member_openid))
+    uid = event.author.member_openid
+    card = roster.get(CONN, gid, uid)
+    if card is None:
+        await _send(bot, event, "你还没有角色卡。")
+        return
+    st = growth.state(card)
+    lines = [f"💰 EB {st.get('eb') or 0}"]
+    for f in growth.favors(card):
+        if isinstance(f, dict) and not f.get("used"):
+            kind = "组织" if f.get("scope") == "org" else "个人"
+            lines.append(f"· {f.get('holder_name') or f.get('holder')}（{kind}）— 可用")
+    if len(lines) == 1:
+        lines.append("（没有可用人情）")
+    await _send(bot, event, "\n".join(lines))
 
 
 @_use_favor.handle()
@@ -403,11 +416,30 @@ async def _(bot: Bot, event: GroupMessageCreateEvent, arg=CommandArg()):
         return
     if not _first_time(event):
         return
-    from core import turn_flow
+    from core import combat, growth, roster
 
     gid = group_key(event)
-    await _send(
-        bot,
-        event,
-        turn_flow.use_favor_command(gid, event.author.member_openid, str(arg).strip()),
-    )
+    uid = event.author.member_openid
+    card = roster.get(CONN, gid, uid)
+    if card is None:
+        await _send(bot, event, "你还没有角色卡。")
+        return
+    if combat.active(CONN, gid) is not None:
+        await _send(bot, event, "⚔ 战斗里没时间慢慢算人情：先打完这一轮。")
+        return
+    target = str(arg).strip()
+    favs = [f for f in growth.favors(card)
+            if isinstance(f, dict) and not f.get("used")]
+    hit = next((f for f in favs
+                if target and target in str(f.get("holder_name") or f.get("holder") or "")),
+               None)
+    if hit is None:
+        await _send(bot, event, f"账上没有「{target}」这笔可用人情。")
+        return
+    try:
+        growth.use_favor(card, str(hit.get("id") or ""))
+    except growth.GrowthError as exc:
+        await _send(bot, event, str(exc))
+        return
+    roster.save(CONN, gid, uid, card)
+    await _send(bot, event, f"🤝 用掉了 {hit.get('holder_name') or hit.get('holder')} 那笔人情。")

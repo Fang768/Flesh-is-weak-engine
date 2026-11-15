@@ -93,28 +93,13 @@ class Ops:
         """
         self._depth += 1
         try:
-            yield self
-            self._depth -= 1
-            if self._depth == 0:
-                self._commit()
-        except BaseException:
+            if self._depth == 1:
+                with self.save.atomically():
+                    yield self
+            else:
+                yield self
+        finally:
             self._depth = max(0, self._depth - 1)
-            if self._depth == 0:
-                self._rollback()
-            raise
-
-    def _commit(self) -> None:
-        try:
-            self.save.conn.commit()
-        except Exception:  # noqa: BLE001  提交失败不能静默
-            self.save.conn.rollback()
-            raise
-
-    def _rollback(self) -> None:
-        try:
-            self.save.conn.rollback()
-        except Exception:  # noqa: BLE001
-            pass
 
     # -- 掷骰（纯计算） -------------------------------------------------
 
@@ -174,10 +159,12 @@ class Ops:
         state = dict(card.state or {})
         state["eb"] = int(state.get("eb") or 0) + int(eb)
         if hp:
-            state["hp"] = max(0, int(state.get("hp") or 0) + int(hp))
+            base_hp = state.get("hp")
+            base_hp = int(card.hp if base_hp is None else base_hp)
+            state["hp"] = max(0, base_hp + int(hp))
         if sp:
             state["sp"] = max(0, int(state.get("sp") or 0) + int(sp))
-        self._write_state(owner_qq, card.kind, state)
+        self._write_state(owner_qq, state)
         bits = []
         if eb:
             bits.append("EB " + ("+" if eb > 0 else "") + str(int(eb)))
@@ -205,7 +192,7 @@ class Ops:
         if card.has_item(name):
             return StepResult("grant", ok=True, detail="已经有 " + name)
         gear.append(Item(name=name, kind=kind, source=source))
-        self._write_gear(owner_qq, card.kind, gear)
+        self._write_gear(owner_qq, gear)
         return StepResult("grant", ok=True, detail="得到 " + name,
                           data={"item": name, "kind": kind})
 
@@ -220,7 +207,7 @@ class Ops:
         if not hit:
             raise OpError("身上没有 " + name, code="missing_item")
         gear = [i for i in gear if i.name != name]
-        self._write_gear(owner_qq, card.kind, gear)
+        self._write_gear(owner_qq, gear)
         return StepResult("take", ok=True, detail="交出 " + name,
                           data={"item": name})
 
@@ -377,16 +364,7 @@ class Ops:
 
     # -- 玩家状态写入（窄口：只写加减结果 / gear） ---------------------
 
-    def _write_state(self, owner_qq: str, kind: str, state: dict) -> None:
-        if kind == "easy":
-            data = self._easy_data(owner_qq)
-            data["state"] = state
-            if "hp" in state:
-                data["hp"] = state["hp"]
-            if "sp" in state:
-                data["sp"] = state["sp"]
-            self._write_easy(owner_qq, data)
-            return
+    def _write_state(self, owner_qq: str, state: dict) -> None:
         self.save.conn.execute(
             "UPDATE characters SET state = ?, updated_at = ?"
             " WHERE group_id = ? AND owner_qq = ?",
@@ -394,39 +372,13 @@ class Ops:
              self.save.group_id, str(owner_qq)),
         )
 
-    def _write_gear(self, owner_qq: str, kind: str, gear: list) -> None:
+    def _write_gear(self, owner_qq: str, gear: list) -> None:
         """落库：Item 转回字符串 / dict 形状（旧数据保持裸字符串）。"""
         payload = [i.to_json() if hasattr(i, "to_json") else i for i in gear]
-        if kind == "easy":
-            data = self._easy_data(owner_qq)
-            data["gear"] = payload
-            self._write_easy(owner_qq, data)
-            return
         self.save.conn.execute(
             "UPDATE characters SET gear = ?, updated_at = ?"
             " WHERE group_id = ? AND owner_qq = ?",
             (json.dumps(payload, ensure_ascii=False), _now(),
-             self.save.group_id, str(owner_qq)),
-        )
-
-    def _easy_data(self, owner_qq: str) -> dict:
-        row = self.save.conn.execute(
-            "SELECT data FROM easy_cards WHERE group_id = ? AND owner_qq = ?",
-            (self.save.group_id, str(owner_qq)),
-        ).fetchone()
-        if row is None:
-            raise OpError("找不到简易卡：" + str(owner_qq), code="no_card")
-        try:
-            data = json.loads(row["data"] or "{}")
-        except (TypeError, ValueError):
-            data = {}
-        return data if isinstance(data, dict) else {}
-
-    def _write_easy(self, owner_qq: str, data: dict) -> None:
-        self.save.conn.execute(
-            "UPDATE easy_cards SET data = ?, updated_at = ?"
-            " WHERE group_id = ? AND owner_qq = ?",
-            (json.dumps(data, ensure_ascii=False), _now(),
              self.save.group_id, str(owner_qq)),
         )
 

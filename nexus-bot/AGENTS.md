@@ -6,8 +6,8 @@
 
 1. **小步交付 + 自测**：每完成一个小模块，先自己测一遍再报告。
    - `./.venv/Scripts/python.exe -m pytest tests -q` 必须全绿
-   - `./.venv/Scripts/python.exe scripts/simulate.py` 必须全部场景通过
-   - 新增玩法要在 `scripts/simulate.py` 里补对应场景
+   - `scripts/simulate.py` 已随旧 `turn_flow` 退役；新玩法测试写进 `tests/`，
+     等 `engine/drama.py` 接上后再恢复端到端模拟器
    - 多测不同情况与边界：正常路径、空输入、超长输入、权限不足、重复消息、
      并发、模型超时、没卡/没团/没战斗、过期状态
    - 碰到真实通道（QQ/模型）用 `--real` 真跑一遍
@@ -35,5 +35,5 @@
 - `plugins/`：`qq_gateway` 是唯一在线入口（官方 QQ Bot）；`gate`/`character`/`play` 是 NapCat 线的备用插件，不加载
 - `rules/red/`：核心书抽出来的数据（skills/templates）
 - `story/`：剧本 JSON，`demo.json` 是占位剧本
-- `scripts/`：simulate.py 本地模拟器、各类一次性补丁脚本
+- `scripts/`：一次性工具脚本（旧 simulate.py 已退役）
 - `docs/`：进度.md、待办缺口.md、设计约束.md

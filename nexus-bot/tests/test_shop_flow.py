@@ -19,7 +19,7 @@ import random
 
 import pytest
 
-from core import db, easy_roster, growth, roster, shop_flow
+from core import db, growth, roster, shop_flow
 from cyberpunk import dice
 
 GID = "qq:shop2"

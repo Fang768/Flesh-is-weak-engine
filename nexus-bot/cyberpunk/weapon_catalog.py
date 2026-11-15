@@ -73,7 +73,14 @@ def search(keyword: str, limit: int = 6) -> list[dict]:
     exact = [it for it in items() if _key(it["name"]) == want]
     loose = [it for it in items()
              if want in _key(it["name"]) and it not in exact]
-    return (exact + loose)[:limit]
+    if exact or loose:
+        return (exact + loose)[:limit]
+    # 名称没命中时，允许按「技能」（手枪/步枪…）或「类别」（近战/远程/异种）检索
+    key = (keyword or "").strip()
+    by_attr = [it for it in items()
+               if key in str(it.get("skill") or "")
+               or key in str(it.get("category") or "")]
+    return by_attr[:limit]
 
 
 def is_melee(weapon: dict) -> bool:
@@ -123,6 +130,30 @@ def summary(mount: str) -> str:
     if not pool:
         return "目录里没有能装进这个位置的武器。"
     return "、".join(it["name"] for it in pool[:10])
+
+
+def format_card(weapon: dict) -> str:
+    """给玩家看的中文武器卡（RED 目录形状）。"""
+    if not weapon:
+        return "（未知武器）"
+    bits = [str(weapon.get("category") or "")]
+    if weapon.get("skill"):
+        bits.append("技能 " + str(weapon["skill"]))
+    bits.append("伤害 " + str(weapon.get("damage") or "—"))
+    if weapon.get("mag") is not None:
+        bits.append("弹匣 " + str(weapon["mag"]))
+    if weapon.get("rof") is not None:
+        bits.append("射速 " + str(weapon["rof"]))
+    if "hands" in weapon:
+        bits.append("单手" if weapon["hands"] == 1 else "双手")
+    if "conceal" in weapon:
+        bits.append("可藏" if weapon["conceal"] else "不可藏")
+    if weapon.get("euro") is not None:
+        bits.append(str(weapon["euro"]) + " €")
+    lines = ["🔫 " + str(weapon.get("name") or "未知武器"), " · ".join(bits)]
+    if weapon.get("tier"):
+        lines.append("价位：" + str(weapon["tier"]))
+    return chr(10).join(lines)
 
 
 def carried(weapon: dict) -> str:

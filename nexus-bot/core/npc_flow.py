@@ -46,6 +46,12 @@ def _scene_npcs(story_id: str, scene_id: str) -> list[str]:
             key = str(item or "").strip()
             if key:
                 out.append(key)
+    for item in scene.get("interactables") or []:
+        if not isinstance(item, dict) or str(item.get("type") or "") != "npc":
+            continue
+        key = str(item.get("id") or "").strip()
+        if key and key not in out:
+            out.append(key)
     return out
 
 
@@ -55,6 +61,16 @@ def inline_npc(story_id: str, scene_id: str, key: str) -> dict | None:
     for item in scene.get("npcs") or []:
         if isinstance(item, dict) and str(item.get("key") or "") == key:
             return item
+    for item in scene.get("interactables") or []:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("type") or "") != "npc" or str(item.get("id") or "") != key:
+            continue
+        npc = dict(item)
+        npc["key"] = key
+        npc["name"] = str(item.get("label") or item.get("name") or key)
+        npc["memory"] = item.get("memory")
+        return npc
     return None
 
 

@@ -22,9 +22,9 @@ import sqlite3
 
 from cyberpunk import cyber, dice, slots, weapon_catalog
 
-from core import easy_roster, growth, roster
+from core import growth, roster
 
-#: 触发安装的词（放在 `core/turn_flow.py` 的建卡/战斗分支之外，作为系统指令）
+#: 触发安装的词（系统指令，由上层分流到这里）
 INSTALL_WORDS = ("安装", "装义体", "装赛博", "植入", "换上义体")
 
 #: 明确说「想看看」的，不执行安装，只报价格与 HL
@@ -54,20 +54,15 @@ def looks_like_uninstall(text: str) -> bool:
 
 
 def _card_of(conn: sqlite3.Connection, group_id: str, user_id: str):
-    """返回 (卡, 是不是简易卡)；没卡返回 (None, False)。"""
-    card = easy_roster.get(conn, group_id, user_id)
-    if card is not None:
-        return card, True
-    return roster.get(conn, group_id, user_id), False
+    """返回 RED 角色卡；没卡返回 None。"""
+    return roster.get(conn, group_id, user_id)
 
 
-def _emp_of(card: dict, easy: bool) -> int:
-    if easy:
-        return int((card.get("stats") or {}).get("EMP") or 0)
+def _emp_of(card: dict) -> int:
     return int((card.get("stats") or {}).get("EMP") or 0)
 
 
-def humanity_of(card: dict, easy: bool) -> int:
+def humanity_of(card: dict) -> int:
     """当前人性。
 
     ``state["hum"]`` 有值就用它（已经扣过改造损失）；否则按规则取 ``EMP × 10``
@@ -76,11 +71,11 @@ def humanity_of(card: dict, easy: bool) -> int:
     stored = (card.get("state") or {}).get("hum")
     if stored is not None:
         return max(0, int(stored))
-    return max(0, _emp_of(card, easy) * 10)
+    return max(0, _emp_of(card) * 10)
 
 
 def _write_humanity(conn: sqlite3.Connection, group_id: str, user_id: str,
-                    card: dict, easy: bool, hum: int) -> bool:
+                    card: dict, hum: int) -> bool:
     """把新人性写回卡：state["hum"] + 必要时同步 EMP。返回是否写成功。"""
     emp = max(1, hum // 10)
     stats = dict(card.get("stats") or {})
@@ -88,10 +83,6 @@ def _write_humanity(conn: sqlite3.Connection, group_id: str, user_id: str,
     state = dict(card.get("state") or {})
     state["hum"] = hum
 
-    if easy:
-        card["stats"] = stats
-        card["state"] = state
-        return easy_roster.save(conn, group_id, user_id, card, card.get("name"))
     # 核心书卡：stats 要单独回写（roster.save 会整卡覆盖，所以先把 stats 改好）
     card["stats"] = stats
     card["state"] = state
@@ -131,7 +122,7 @@ def _write_cyber(card: dict, records: list[dict]) -> None:
 
 
 def _remember(conn: sqlite3.Connection, group_id: str, user_id: str,
-              card: dict, easy: bool, item: str, hum: int,
+              card: dict, item: str, hum: int,
               *, parent_id: str = "", record_id: str = "") -> str:
     """把新装的一件记进卡，返回它的实例 id。
 
@@ -146,10 +137,7 @@ def _remember(conn: sqlite3.Connection, group_id: str, user_id: str,
     state = dict(card.get("state") or {})
     state["hum"] = hum
     card["state"] = state
-    if easy:
-        easy_roster.save(conn, group_id, user_id, card, card.get("name"))
-    else:
-        roster.save(conn, group_id, user_id, card)
+    roster.save(conn, group_id, user_id, card)
     return rid
 
 
@@ -213,12 +201,9 @@ def _bind_skill_chip(card: dict, skill: str) -> None:
 
 
 def _persist(conn: sqlite3.Connection, group_id: str, user_id: str,
-             card: dict, easy: bool) -> None:
+             card: dict) -> None:
     """只落盘当前卡（不改 state 语义），给「扣了钱但没扣人性」的路径用。"""
-    if easy:
-        easy_roster.save(conn, group_id, user_id, card, card.get("name"))
-    else:
-        roster.save(conn, group_id, user_id, card)
+    roster.save(conn, group_id, user_id, card)
 
 
 def _similar(name: str) -> str:
@@ -258,7 +243,7 @@ def install(conn: sqlite3.Connection, group_id: str, user_id: str, text: str, *,
         name = name[:m_inst.start()].strip()
     name = name.strip()
 
-    card, easy = _card_of(conn, group_id, user_id)
+    card = _card_of(conn, group_id, user_id)
     if card is None:
         return "你还没有角色卡，先发「建卡」或「认领」拿一张。"
 
@@ -311,7 +296,7 @@ def install(conn: sqlite3.Connection, group_id: str, user_id: str, text: str, *,
                           + (f"（技医 DV{dv}，full.txt:18770-18781）" if dv else ""))
         return "；".join(pieces) + "。要装就发「安装 " + entry["zh"] + "」。"
 
-    before = humanity_of(card, easy)
+    before = humanity_of(card)
 
     # 前置 + 槽位校验（规则书 :9700-9704 的插槽体系）：不通过就**什么都不做**，
     # 不扣钱不扣人性，也不消耗骰子。``plan_install`` 还会选出挂到哪件**基础实例**。
@@ -414,7 +399,7 @@ def install(conn: sqlite3.Connection, group_id: str, user_id: str, text: str, *,
             _bind_skill_chip(card, chip_skill)
         # 以前这里只 _persist、忘了把义体记进列表——HL=0 的件（书内页 112
         # 写 N/A 的）会「装上了却不在身上」。现在统一走 _remember。
-        _remember(conn, group_id, user_id, card, easy, entry["zh"], before,
+        _remember(conn, group_id, user_id, card, entry["zh"], before,
                   parent_id=parent_id, record_id=arm_rid)
         extra = f"，绑定技能「{chip_skill}」" if chip_skill else ""
         if quick_note:
@@ -426,12 +411,12 @@ def install(conn: sqlite3.Connection, group_id: str, user_id: str, text: str, *,
     after = max(0, before - loss)
     # 与规则引擎同一口径：EMP = max(1, hum // 10)（cyberpunk/characters.py:202-206）
     emp_after = max(1, after // 10)
-    emp_before = _emp_of(card, easy)
+    emp_before = _emp_of(card)
 
-    _write_humanity(conn, group_id, user_id, card, easy, after)
+    _write_humanity(conn, group_id, user_id, card, after)
     if chip_skill:
         _bind_skill_chip(card, chip_skill)
-    _remember(conn, group_id, user_id, card, easy, entry["zh"], after,
+    _remember(conn, group_id, user_id, card, entry["zh"], after,
               parent_id=parent_id, record_id=arm_rid)
 
     lines = [
@@ -496,7 +481,7 @@ def uninstall(conn: sqlite3.Connection, group_id: str, user_id: str, text: str, 
     if not name:
         return "要卸载什么？比如「卸载 图像增强」。"
 
-    card, easy = _card_of(conn, group_id, user_id)
+    card = _card_of(conn, group_id, user_id)
     if card is None:
         return "你还没有角色卡。"
 
@@ -529,7 +514,7 @@ def uninstall(conn: sqlite3.Connection, group_id: str, user_id: str, text: str, 
     _mark_used(card, zh)
 
     # ② 人性：不退还（再装会再扣一次）。只提示，不改数值。
-    hum = humanity_of(card, easy)
+    hum = humanity_of(card)
 
     # ③ 赛博手臂 + 快拆挂扣：卸下的臂可以收进「快拆槽」（最多 2 条），不卖。
     #    （主人 2026-11-10：不做 LPTU 实体装备，槽直接挂在快拆挂扣上。）
@@ -555,7 +540,7 @@ def uninstall(conn: sqlite3.Connection, group_id: str, user_id: str, text: str, 
     if refund:
         growth.grant_eb(card, refund, reason=f"出售{zh}")
 
-    _persist(conn, group_id, user_id, card, easy)
+    _persist(conn, group_id, user_id, card)
 
     lines = [f"🦾 卸下了{zh}。"]
     if stored:
@@ -584,7 +569,7 @@ def swap_arm(conn: sqlite3.Connection, group_id: str, user_id: str, *,
     * 槽里是「用过的」臂 → 免人性、不花钱（它本来就是你身体的一部分）；
     * 槽里是「全新的」臂 → 第一次上身**照常扣人性**（`:10287`）。
     """
-    card, easy = _card_of(conn, group_id, user_id)
+    card = _card_of(conn, group_id, user_id)
     if card is None:
         return "你还没有角色卡。"
     installed = _cyber_list(card)
@@ -619,17 +604,17 @@ def swap_arm(conn: sqlite3.Connection, group_id: str, user_id: str, *,
     st["quick_slots"] = qr
     card["state"] = st
     if known:
-        _persist(conn, group_id, user_id, card, easy)
+        _persist(conn, group_id, user_id, card)
         return (f"🦾 快拆挂扣：一个动作换好了手臂"
                 f"（快拆槽 {len(qr)}/{QUICK_SLOTS}，这臂 id 在记录里——"
                 f"免人性、不花钱）。")
     # 全新的臂（id 不在记录里）第一次上身：照常扣人性（`:10287`）
     entry = cyber.hl_of("赛博手臂")
     loss = cyber.roll_hl(entry, roller) if entry else 0
-    hum = humanity_of(card, easy)
+    hum = humanity_of(card)
     after = max(0, hum - loss)
-    _write_humanity(conn, group_id, user_id, card, easy, after)
-    _persist(conn, group_id, user_id, card, easy)
+    _write_humanity(conn, group_id, user_id, card, after)
+    _persist(conn, group_id, user_id, card)
     return (f"🦾 快拆挂扣：一个动作换好了手臂（快拆槽 {len(qr)}/{QUICK_SLOTS}）。"
             f"⚠ 换上的是**全新的臂**（id 不在记录里），第一次上身："
             f"人性 {hum} → {after}（投 {entry.get('hl_dice')} 得 {loss}，"
@@ -638,12 +623,12 @@ def swap_arm(conn: sqlite3.Connection, group_id: str, user_id: str, *,
 
 def status_text(conn: sqlite3.Connection, group_id: str, user_id: str) -> str:
     """列出这个人装过的赛博组件、当前人性与插槽占用。"""
-    card, easy = _card_of(conn, group_id, user_id)
+    card = _card_of(conn, group_id, user_id)
     if card is None:
         return "你还没有角色卡。"
     items = _cyber_list(card)
-    hum = humanity_of(card, easy)
-    emp = _emp_of(card, easy)
+    hum = humanity_of(card)
+    emp = _emp_of(card)
     head = f"🦾 {card.get('name', '你')}：人性 {hum}，共情 EMP {emp}"
     if not items:
         return head + "；还没装过赛博组件。"
@@ -741,13 +726,13 @@ def therapy(conn: sqlite3.Connection, group_id: str, user_id: str, text: str, *,
     恢复量受「人性上限」限制（每件义体 −2）；卸载义体之后才能完全回复。
     DV 由设施/技医掷，本引擎不掷（「约定」）。
     """
-    card, easy = _card_of(conn, group_id, user_id)
+    card = _card_of(conn, group_id, user_id)
     if card is None:
         return "你还没有角色卡。"
     tier = "极端" if ("极端" in (text or "") or "4d6" in (text or "")) else "一般"
     spec = THERAPY[tier]
     total = spec["cost"] + spec["materials"]
-    before = humanity_of(card, easy)
+    before = humanity_of(card)
     try:
         growth.spend_eb(card, total, reason=f"精神医疗（{tier}）")
     except growth.GrowthError as exc:
@@ -757,8 +742,8 @@ def therapy(conn: sqlite3.Connection, group_id: str, user_id: str, text: str, *,
     gain = sum(roller.roll(6) for _ in range(spec["dice"]))
     cap = humanity_cap(card)
     after = min(cap, before + gain)
-    _write_humanity(conn, group_id, user_id, card, easy, after)
-    _persist(conn, group_id, user_id, card, easy)
+    _write_humanity(conn, group_id, user_id, card, after)
+    _persist(conn, group_id, user_id, card)
     lines = [
         f"🧠 {card.get('name', '你')} 做了一次{tier}精神医疗疗程："
         f"恢复 {gain} 点人性，人性 {before} → {after}（上限 {cap}）。",
@@ -786,7 +771,7 @@ def detect(conn: sqlite3.Connection, group_id: str, user_id: str) -> str:
     不掷骰、不判真伪——世界里有没有对应信号由 DM 决定，引擎只把
     「你有这个传感器」变成可发现性提示。
     """
-    card, _easy = _card_of(conn, group_id, user_id)
+    card = _card_of(conn, group_id, user_id)
     if card is None:
         return "你还没有角色卡。"
     names = {r["name"] for r in _cyber_list(card)}

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 from .conditions import World
@@ -79,15 +80,12 @@ def as_item(raw) -> Item:
 
 @dataclass(frozen=True)
 class CardView:
-    """一张角色卡的只读视图,吸收 RED 卡与简易卡的字段差异。
-
-    两种卡在库里是两张表、两套字段(`characters.state` vs `easy_cards.data`),
-    剧情层不该关心这个区别,所以在这里归一化。
-    """
+    """一张 RED 角色卡的只读视图（Easy 卡已随统一 RED 退役）。"""
 
     owner_qq: str
     name: str
-    kind: str = "red"          # "red" | "easy"
+    template: str = ""
+    kind: str = "red"
     hp: int = 0
     max_hp: int = 0
     sp: int = 0
@@ -150,6 +148,30 @@ class Save:
     conn: sqlite3.Connection
     group_id: str
     campaign_id: int
+    _tx_depth: int = field(default=0, init=False, repr=False, compare=False)
+
+    # -- 事务 ----------------------------------------------------------
+
+    @contextmanager
+    def atomically(self):
+        """把多个 Save 写操作合成一个事务；嵌套时只由最外层提交。"""
+        self._tx_depth += 1
+        try:
+            yield self
+        except BaseException:
+            self._tx_depth -= 1
+            if self._tx_depth == 0:
+                self.conn.rollback()
+            raise
+        else:
+            self._tx_depth -= 1
+            if self._tx_depth == 0:
+                self.conn.commit()
+
+    def _commit(self) -> None:
+        """普通调用立即落库；Action 事务内则交给最外层统一提交。"""
+        if self._tx_depth == 0:
+            self.conn.commit()
 
     # -- 进度 ----------------------------------------------------------
 
@@ -166,7 +188,7 @@ class Save:
             "UPDATE campaigns SET scene = ?, updated_at = ? WHERE id = ?",
             (str(scene_id or ""), _now(), int(self.campaign_id)),
         )
-        self.conn.commit()
+        self._commit()
 
     def status(self) -> str:
         row = self.conn.execute(
@@ -179,7 +201,7 @@ class Save:
             "UPDATE campaigns SET status = 'ended', updated_at = ? WHERE id = ?",
             (_now(), int(self.campaign_id)),
         )
-        self.conn.commit()
+        self._commit()
 
     # -- 世界状态快照（给 conditions 用） -------------------------------
 
@@ -259,7 +281,7 @@ class Save:
             " VALUES (?, ?, ?, ?, ?)",
             (self.group_id, int(self.campaign_id), cid, str(by or ""), _now()),
         )
-        self.conn.commit()
+        self._commit()
         return cur.rowcount > 0
 
     def mark_talked(self, npc_key: str, topic: str = "") -> bool:
@@ -293,7 +315,7 @@ class Save:
             " value = excluded.value",
             (int(self.campaign_id), flag, str(value or ""), _now()),
         )
-        self.conn.commit()
+        self._commit()
         return cur.rowcount > 0
 
     def has_flag(self, name: str) -> bool:
@@ -315,7 +337,7 @@ class Save:
             " WHERE campaign_id = ? AND scene = ?",
             (value, _now(), int(self.campaign_id), scene),
         )
-        self.conn.commit()
+        self._commit()
 
     # -- 场景进度（内部的读写基础设施） --------------------------------
 
@@ -333,7 +355,7 @@ class Save:
                 " VALUES (?, ?, '[]', '[]', '[]', 0, '[]', '', ?)",
                 (int(self.campaign_id), str(scene or ""), _now()),
             )
-            self.conn.commit()
+            self._commit()
             return {"clues_found": [], "npcs_talked": [], "gates_passed": [],
                     "off_track": 0, "nudged": []}
         return {
@@ -362,56 +384,38 @@ class Save:
                 str(scene or ""),
             ),
         )
-        self.conn.commit()
+        self._commit()
 
     # -- 玩家状态（只读） ----------------------------------------------
 
     def cards(self) -> list:
         out: list = []
         for row in self.conn.execute(
-            "SELECT owner_qq, name, stats, skills, gear, perks, state"
+            "SELECT owner_qq, name, template, stats, skills, gear, perks, state"
             " FROM characters WHERE group_id = ? ORDER BY id",
             (self.group_id,),
         ).fetchall():
             state = _load_json(row["state"], {})
+            stats = _load_json(row["stats"], {})
+            max_hp = int(state.get("max_hp") or 0) or _derived_hp(stats)
+            stored_hp = state.get("hp")
+            hp = int(max_hp if stored_hp is None else stored_hp)
             out.append(
                 CardView(
                     owner_qq=str(row["owner_qq"]),
                     name=str(row["name"]),
+                    template=str(row["template"] or ""),
                     kind="red",
-                    hp=int(state.get("hp") or 0),
-                    max_hp=int(state.get("max_hp") or 0),
+                    hp=max(0, hp),
+                    max_hp=max(0, max_hp),
                     sp=int(state.get("sp") or 0),
                     eb=int(state.get("eb") or 0),
-                    stats=_load_json(row["stats"], {}),
+                    stats=stats,
                     skills=_load_json(row["skills"], {}),
                     gear=_items(_load_json(row["gear"], [])),
                     cyber=_load_json(state.get("cyber"), []),
                     favors=_load_json(state.get("favors"), []),
                     state=state,
-                )
-            )
-        for row in self.conn.execute(
-            "SELECT owner_qq, name, data FROM easy_cards WHERE group_id = ?"
-            " ORDER BY rowid",
-            (self.group_id,),
-        ).fetchall():
-            data = _load_json(row["data"], {})
-            out.append(
-                CardView(
-                    owner_qq=str(row["owner_qq"]),
-                    name=str(row["name"]),
-                    kind="easy",
-                    hp=int(data.get("hp") or 0),
-                    max_hp=int(data.get("max_hp") or data.get("hp") or 0),
-                    sp=int(data.get("sp") or 0),
-                    eb=int((data.get("state") or {}).get("eb") or 0),
-                    stats=dict(data.get("stats") or {}),
-                    skills=dict(data.get("skills") or {}),
-                    gear=_items(data.get("gear") or []),
-                    cyber=list(data.get("cyber") or []),
-                    favors=list((data.get("state") or {}).get("favors") or []),
-                    state=dict(data.get("state") or {}),
                 )
             )
         return out
@@ -490,7 +494,7 @@ class Save:
              str(actor or ""), str(summary or "").strip()[:500],
              json.dumps(data or {}, ensure_ascii=False), _now()),
         )
-        self.conn.commit()
+        self._commit()
         return int(cur.lastrowid)
 
     def events(self, limit: int = 10, kinds=None) -> list:
@@ -540,6 +544,16 @@ def _load_json(raw, default):
         return value if isinstance(value, type(default)) else default
     except (TypeError, ValueError):
         return default
+
+
+def _derived_hp(stats: dict) -> int:
+    """RED 派生 HP = 10 + 5×⌈(BODY+WILL)/2⌉（与 cyberpunk.stats 同口径）。"""
+    try:
+        body = int((stats or {}).get("BODY") or 0)
+        will = int((stats or {}).get("WILL") or 0)
+    except (TypeError, ValueError):
+        return 0
+    return 10 + 5 * (-(-(body + will) // 2))
 
 
 def open_save(conn: sqlite3.Connection, group_id: str) -> Save | None:

@@ -82,33 +82,9 @@ def raise_skill(card: dict, skill: str, times: int = 1) -> tuple[int, int]:
     return level, spent
 
 
-def spend_favor(card: dict, name: str = "") -> bool:
-    """人情是一次性的：用掉就记进 favor_used，避免下次还能白嫖。"""
-    st = state(card)
-    key = (name or "人情").strip()
-    if key in st["favor_used"]:
-        raise GrowthError(f"「{key}」这个人情已经用过了")
-    st["favor_used"].append(key)
-    return True
-
-
 def favors_left(card: dict) -> list[str]:
-    st = state(card)
-    owned = [
-        item.get("zh", key)
-        for key, item in _perk_items(card)
-        if key == "Favor" or item.get("zh") == "人情"
-    ]
-    return [f for f in owned if f not in st["favor_used"]]
-
-
-def _perk_items(card: dict):
-    from cyberpunk import perks as perks_mod
-
-    for key in card.get("perks") or []:
-        hit = perks_mod.find(key)
-        if hit:
-            yield hit[1], hit[2]
+    """旧「专长：人情」已随 V3 专长退役；现在的人情只走 ``state["favors"]`` 账本。"""
+    return []
 
 
 # ---------- EB 与人情账本 ----------
@@ -213,7 +189,7 @@ def init_starting_eb(card: dict, amount: int = STARTING_EB) -> int:
 def migrate_starting_eb(cards: list[dict]) -> list[str]:
     """老库迁移：给本轮之前建的卡补发一次起始资金。
 
-    ``cards`` 是 ``roster.members()`` / ``easy_roster.members()`` 那种带
+    ``cards`` 是 ``roster.members()`` 那种带
     ``owner_qq`` 的 dict 列表；返回被补发的卡名（供日志/回执）。**就地**改
     ``card["state"]``，由调用方负责落库。
     """

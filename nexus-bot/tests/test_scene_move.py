@@ -114,23 +114,3 @@ def test_scene_move_without_map_returns_none(conn):
     _scene(conn, scene="a1.hook")
     _card(conn)
     assert C.scene_move(conn, GID, OWNER, "移动到 2,2") is None
-
-
-def test_handle_routes_noncombat_move_without_model(conn, monkeypatch):
-    import asyncio
-
-    from core import turn_flow
-    from core.session import Gate
-
-    _scene(conn)
-    _card(conn)
-    monkeypatch.setattr(turn_flow, "CONN", conn)
-    monkeypatch.setattr(turn_flow, "GATE", Gate(conn))
-    game = _map()
-    start = tuple(game.spawns["pc"])
-    spots = C._spots_from(game, start)
-    goal = next(p for p in spots if 0 < game.path(start, p)[1] <= 6)
-
-    out = asyncio.run(turn_flow.handle(GID, OWNER, f"移动到 {goal[0]},{goal[1]}"))
-    assert out and "走到" in out
-    assert roster.get(conn, GID, OWNER)["state"]["pos"]["x"] == goal[0]
