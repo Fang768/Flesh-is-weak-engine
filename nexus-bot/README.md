@@ -1,5 +1,8 @@
 # Nexus Bot（NoneBot2 + OneBot v11 跑团机器人）
 
+> 2026-11-28：QQ 通道已改用官方 QQ 机器人（DeepseekHarness 直连）；下面的
+> SnowLuma/NapCat 架构为历史记录，保留供排查参考。
+
 基于 `plugins/astrbot_plugin_nexus_gm` / `neon_save` / `dnd_dice` 三个 AstrBot 插件的可复用部分，重建到 NoneBot2 + OneBot v11 栈上。
 
 ## 架构（当前实际运行）
@@ -18,18 +21,19 @@ QQ 9.9.37-54395（NCD 独立 QQ，NapCatQQ Desktop 管理）
 
 ```
 nexus-bot/
-├─ bot.py                  NoneBot2 入口
-├─ .env                    运行配置（HOST/PORT/DRIVER/指令前缀）
-├─ plugins/nexus_ping/     连通性自检：/ping -> pong
-├─ plugins/cp_rules/       跑团规则：/r 骰点、/dv 难度表、/check 检定
-├─ cyberpunk/              V3.0 规则引擎（dice/stats/checks/damage/characters/commands）
-├─ tests/                  41 个单元测试（pytest）
-├─ docs/复用分析.md        AstrBot 插件复用分析（任务交付物）
-├─ scripts/
-│  ├─ cdp.py               通过 CDP 驱动 NapCatQQ Desktop（js/text/click/tap/shot）
-│  ├─ kill_stuck.py        TerminateProcess 强杀挂起 QQ
-│  └─ screenshot.ps1       全屏截图
-└─ start-bot.bat / start-napcat.bat
+├─ bot.py                   NoneBot2 入口（OneBot v11 + 官方 QQ 适配器）
+├─ .env                    运行配置（HOST/PORT/DRIVER/QQ_BOTS/DEEPSEEK_API_KEY）
+├─ core/                   平台无关业务（combat/battle_machine/turn_runner/dm_eyes/gear/…）
+├─ cyberpunk/              RED 规则引擎（dice/stats/checks/damage/characters/weapon_catalog/…）
+├─ engine/                 数据层+引擎层（story/conditions/save/ops/action/eyes/triggers/drama/check_spec）
+├─ plugins/                在线插件（qq_gateway 唯一入口 + cp_rules/nexus_ping）
+├─ story/                  剧本 JSON（opera.json / demo.json）
+├─ maps/                   战斗地图 JSON
+├─ data/                   SQLite（nexus.db）
+├─ deploy/                 Docker（Dockerfile / docker-compose）
+├─ tests/                  1227 passed（pytest，确定性路径）
+├─ scripts/                smoke_real.py 等一次性工具
+└─ docs/                   进度 / 设计 / 对账文档
 ```
 
 ## 端口
@@ -60,7 +64,7 @@ nexus-bot/
 
 ## 规则引擎
 
-`cyberpunk/` 是纯标准库的 Cyberpunk V3.0 规则实现，随机性全部通过 `Roller` 注入，
+`cyberpunk/` 是纯标准库的 Cyberpunk RED 规则实现，随机性全部通过 `Roller` 注入，
 所以测试可以完全确定性。
 
 | 模块 | 内容 |
@@ -85,7 +89,9 @@ nexus-bot/
 
 `C:\ProgramData\NapCatQQ Desktop\components\SnowLuma\launcher.bat` 原来调用 PATH 里的系统 `node`（v26.3.0，不满足 `package.json` 要求的 `^24.22.1 || >=26.12.1`），已改为调用组件自带的 `node.exe`；原件备份为 `launcher.bat.bak`。
 
-## 简易版（RED Easy Mode）入口
+## 简易版（RED Easy Mode）入口（已退役）
+
+> Easy Mode 线已统一到 RED 核心书并退役；下面的命令历史保留仅供参考。
 
 | 命令 | 作用 |
 |---|---|
@@ -95,7 +101,9 @@ nexus-bot/
 
 战斗增补（命中部位/全自动/压制/AP/锐器/EV/简化 IP）见 `rules/cpr_easy/docs/11-战斗增补（V3移植）.md`。
 
-### 专长与天赋（方案 B）
+### 专长与天赋（方案 B）（已退役）
+
+> V3 专长/天赋已随 RED 统一退役；下面的命令历史保留仅供参考。
 
 | 命令 | 作用 |
 |---|---|

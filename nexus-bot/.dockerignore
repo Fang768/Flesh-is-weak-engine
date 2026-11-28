@@ -7,7 +7,10 @@ __pycache__/
 *.log.*
 pytest-of-*/
 tests/
-deploy/
+deploy/napcat/
+deploy/payloads/
 docs/
 scripts/
 napcat/
+.env
+.env.*

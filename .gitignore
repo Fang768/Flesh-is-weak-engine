@@ -30,7 +30,8 @@ pytest-of-*/
 logs/
 
 # ── 第三方运行时（体积大、含 QQ 登录态）─────────────────────
-nexus-bot/deploy/
+nexus-bot/deploy/napcat/
+nexus-bot/deploy/payloads/
 nexus-bot/napcat/
 
 # ── 备份残留 ────────────────────────────────────────────────
