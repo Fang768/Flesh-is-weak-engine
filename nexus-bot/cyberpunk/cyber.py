@@ -1,8 +1,7 @@
 """赛博组件（义体）条目：中文名、人性损失与检索。
 
 数据源 ``rules/red_core/data/cyberware_hl.json``（书内页 112-115 赛博组件表，
-带 ``_meta.source`` 与条目级 ``line`` 溯源）。统一到 RED 后不再读 V3 的
-``cp_v3/data/cyberware_zh.json``。
+带 ``_meta.source`` 与条目级 ``line`` 溯源）。
 """
 
 from __future__ import annotations

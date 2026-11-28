@@ -1,13 +1,7 @@
-"""Cyberpunk V3.0 (CP4110) 规则引擎。
+"""Cyberpunk RED 规则引擎。
 
 只用标准库。所有随机性都通过 :class:`cyberpunk.dice.Roller` 注入，
-方便用脚本化骰子做确定性单元测试。
-
-规则出处见 ``rules/cp_v3/docs/``：
-
-* ``01-核心机制.md`` —— 检定公式、DV 阶梯、自然 10/1、修正值
-* ``02-角色创建.md`` —— 十属性、派生属性公式
-* ``03-战斗规则.md`` —— 先攻、命中部位、伤害链、护甲 SP/EV
+方便用脚本化骰子做确定性单元测试。规则数据源见 ``rules/red_core/data/``。
 """
 
 from .dice import Roller, RandomRoller, ScriptedRoller
