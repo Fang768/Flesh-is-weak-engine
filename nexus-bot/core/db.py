@@ -222,6 +222,26 @@ CREATE TABLE IF NOT EXISTS campaign_flags (
     created_at  TEXT NOT NULL,
     PRIMARY KEY (campaign_id, name)
 );
+
+-- 引擎层触发器（2026-11-22）：once 历史与 soon/scene_end 待触发队列。
+-- trigger_id 在剧本内全局唯一；两张表都按 (campaign_id, trigger_id) 去重。
+CREATE TABLE IF NOT EXISTS trigger_history (
+    campaign_id INTEGER NOT NULL,
+    trigger_id  TEXT NOT NULL,
+    scene       TEXT NOT NULL DEFAULT '',
+    timing      TEXT NOT NULL DEFAULT '',
+    fired_at    TEXT NOT NULL,
+    PRIMARY KEY (campaign_id, trigger_id)
+);
+
+CREATE TABLE IF NOT EXISTS pending_triggers (
+    campaign_id INTEGER NOT NULL,
+    trigger_id  TEXT NOT NULL,
+    scene       TEXT NOT NULL DEFAULT '',
+    timing      TEXT NOT NULL DEFAULT '',
+    created_at  TEXT NOT NULL,
+    PRIMARY KEY (campaign_id, trigger_id)
+);
 """
 
 

@@ -33,7 +33,7 @@ import sqlite3
 from functools import lru_cache
 from pathlib import Path
 
-from core import growth, roster
+from core import gear, growth, roster
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "rules" / "red_core" / "data"
 WEAPONS_FILE = DATA_DIR / "weapons_catalog.json"
@@ -235,15 +235,15 @@ def _persist(conn, group_id: str, user_id: str, card: dict) -> None:
 
 
 def _gear_list(card: dict) -> list[str]:
-    return [str(x) for x in (card.get("gear") or [])]
+    return gear.names(card.get("gear"))
 
 
 def _add_gear(card: dict, name: str) -> None:
     """加一件装备。**不设上限**（主人 2026-11-13：交 DM 判断带不带得下）。"""
-    gear = _gear_list(card)
-    if name not in gear:
-        gear.append(name)
-    card["gear"] = gear
+    raw = list(card.get("gear") or [])
+    if not gear.has(raw, name):
+        raw.append(name)
+    card["gear"] = raw
 
 
 # ---------- 路由判定 ----------
@@ -434,24 +434,24 @@ def sell(conn: sqlite3.Connection, group_id: str, user_id: str, text: str, *,
     if card is None:
         return "你还没有角色卡，先发「建卡」或「认领」拿一张。"
 
-    gear = _gear_list(card)
-    held = next((g for g in gear if _key(g) == _key(raw)), None)
+    names = _gear_list(card)
+    held = next((g for g in names if _key(g) == _key(raw)), None)
     if held is None:
-        picks = [g for g in gear if _key(raw) and _key(raw) in _key(g)]
+        picks = [g for g in names if _key(raw) and _key(raw) in _key(g)]
         if len(picks) == 1:
             held = picks[0]
         elif picks:
             return f"🛒 你说的是哪件？{'、'.join(picks)}"
         else:
             return (f"🎒 你身上没有「{raw}」。"
-                    + (f"现有装备：{'、'.join(gear)}" if gear else "装备是空的。"))
+                    + (f"现有装备：{'、'.join(names)}" if names else "装备是空的。"))
 
     state = dict(card.get("state") or {})
     if (state.get("armor") or {}).get("name") == held:
         state.pop("armor", None)         # 卖了就不再穿着
         card["state"] = state
 
-    card["gear"] = [g for g in gear if g is not held]
+    card["gear"] = gear.remove(list(card.get("gear") or []), held)
     _persist(conn, group_id, user_id, card)
 
     entry = find(held)

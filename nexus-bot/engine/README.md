@@ -9,9 +9,11 @@
 |---|---|---|---|
 | 1 数据层 | `engine/story.py` `engine/conditions.py` | 把「场景 → 互动点 → 互动内容」编译成**带条件的场景图**；定义世界状态形状 | 不碰数据库、不调 LLM |
 | 1 数据层 | `engine/save.py` | 存档：进度/触发/玩家状态/NPC 记忆 | 不做业务判断、不写玩家状态 |
-| 2 引擎层 | `engine/ops.py` | **原子动作**：roll / charge / grant / take / move / mark / reveal / record / battle | 每个只做一件事 |
+| 2 引擎层 | `engine/ops.py` | **原子动作**：roll / charge / grant / take / move / mark / reveal / record / contact / battle | 每个只做一件事 |
 | 2 引擎层 | `engine/action.py` | **复杂动作**：原子按剧本数据组合 + 事务 | 不认识具体动作 |
-| 2 引擎层（待做） | `engine/battle.py` | 战斗状态机：进入/退出条件由剧情给 | 不推进剧情 |
+| 2 引擎层 | `engine/triggers.py` | **触发器运行时**：事件匹配、timing/once、执行 steps | 不产生事件（事件由状态机发出） |
+| 2 引擎层 | `engine/drama.py` | **剧情状态机**：DM 提示词 + act / talk / move 三个通用动词 | 不解析玩家原话、不调 LLM、不跑战斗结算 |
+| 战斗外壳（core） | `core/battle_machine.py` | 开打 / 判定 won-lost-withdraw / 清场；规则在 `core.combat` | 不含战斗规则 |
 | 3 LLM | （不在本包） | DM 的大脑 | 不改状态 |
 
 ## 第 1 层的产物
@@ -44,6 +46,11 @@ Scene
 
 `encounter` 暂时保持原样，当前不讨论条件触发战斗。`edge` 也不是作者数据，
 而是 exits / gates / 战斗退出条件编译后的转移结果。
+
+场景还可以声明静态 `triggers[]`：
+`event + match + timing + when + steps + once`。
+剧本只描述触发条件和后续内容；事件何时发生、是否已经触发由剧情/战斗状态机
+在运行时判断。数据层不包含“歌剧院枪声”之类的专用执行方法。
 
 ### 隐藏、已知、可用
 
@@ -97,7 +104,7 @@ save.board()                  # DM 牌面（只放标记，不含原始流水）
 
 ## 原子动作 vs 复杂动作
 
-**原子动作**（`engine/ops.py`，9 个，不可再分）：
+**原子动作**（`engine/ops.py`，10 个，不可再分）：
 
 | 原子 | 作用 | 改状态 |
 |---|---|---|
@@ -109,6 +116,7 @@ save.board()                  # DM 牌面（只放标记，不含原始流水）
 | `mark(kind, id)` | 线索 / 话题 / 旗标 | ✅ |
 | `reveal(ref)` | 取剧情文本 | ❌ 只读 |
 | `record(kind, text)` | 写事件 | ✅ |
+| `contact(target, via, text)` | 发起电话/短信/中间人等远程联系 | ✅ 写联系事件 |
 | `battle(enter/leave)` | 战斗交接 | ✅ |
 
 **复杂动作**（`engine/action.py`）就是数据里的一串原子：
@@ -124,7 +132,7 @@ save.board()                  # DM 牌面（只放标记，不含原始流水）
 ```json
 {"id": "enter_opera", "when": {"item": "演出票"}, "steps": [
    {"op": "take", "item": "演出票"},
-   {"op": "move", "to": "a1.opera"}]}
+   {"op": "move", "to": "a1.opera_intro"}]}
 ```
 
 于是「先付钱、待会进场」是**数据表达**，不需要 DM 临场拼。
@@ -138,6 +146,10 @@ save.board()                  # DM 牌面（只放标记，不含原始流水）
 延后到最外层；任何一步失败全部回滚——不会出现「线索记上了但换场失败」。
 编译期还会拦「`move` 出现在 `charge` 之前」
 （玩家会先到位、再扣代价，失败时卡在新场景）。
+
+Action 内的 `move` 可以建立新的场景转移，不必额外伪造一条场景 exit。编译期会
+校验目标场景存在，`graph()/reachable()` 也会把 Action 换场计入；运行时只允许
+执行当前 Action 自己声明的目标。隐藏 Action 不能绕过 `when` 直接被按 id 调用。
 
 **旧剧本自动编译**：`exits` / `gates` / `clues` / `encounter` 各编译成 Action，
 所以 `opera.json` 一行不用改就有了可执行能力。
@@ -188,7 +200,7 @@ Action 里的 `grant` **默认就是 `quest`**——剧本给的东西和商店�
 |---|---|---|
 | `exit` | 玩家说去哪 | `a1.students -> a1.opera` |
 | `gate` | 技能闸门（可带检定） | `撬锁 DV9 -> a2.office_in` |
-| `battle` | 战斗结果（退出条件归剧情层） | `battle:won -> a3.church` |
+| `battle` | 战斗结果（退出条件归剧情层） | `battle:won -> a3.chapel` |
 | `ending` | 收尾 | `-> ending:opera_dead` |
 
 **Condition** —— 边的触发条件，只读世界状态。通用谓词就这几个：
@@ -196,8 +208,20 @@ Action 里的 `grant` **默认就是 `quest`**——剧本给的东西和商店�
 ```
 always / never / skill:X / clue:X / flag:X / talked:npc[/topic]
 battle:won|lost|withdraw
+member:{gear_tag|cyberware|cyberware_tag|role|state|stat}
+environment:X
 all([...]) / any([...]) / not(...)
 ```
+
+`member` 默认判断“队内至少一人同时满足全部约束”；`mode:"all"` 要求每名
+有卡玩家都满足。成员状态、装备标签和义体目录都从存档与规则数据现算，
+不再为“任意近战武器”“任意远程武器”“任意义体”各写专用谓词。
+
+检定与被动条件分开：`when` 只回答“现在能不能做”，选中方案后的
+`check/roll` 才回答“做完是否成功”。单技能和多技能检定统一由
+`engine/check_spec.py` 解析；`skills[]` 表示同 DV 的多个等价选择，执行时必须
+明确玩家实际使用哪一个。完整条件矩阵见
+[`docs/重构-条件设计.md`](../docs/重构-条件设计.md)。
 
 **Gate 跟掷骰不绑定**：`check` 为空就是「直接过去」。
 「一口价买票」和「花钱买票 + 交易检定」是同一条边的两种数据写法，不是两个方法。

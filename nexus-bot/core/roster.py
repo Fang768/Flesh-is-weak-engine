@@ -22,6 +22,8 @@ from cyberpunk.damage import Armor
 from cyberpunk.names import normalize_template_skill, stats_en_to_zh, to_zh
 from cyberpunk.stats import STAT_MAX, STAT_MIN, STAT_ORDER, derived
 
+from core import gear
+
 TEMPLATE_FILE = Path(__file__).resolve().parents[2] / "rules" / "red_core" / "data" / "templates.json"
 MAX_SWAPS = 3
 SKILL_MIN, SKILL_MAX = 1, 10
@@ -246,7 +248,7 @@ def render_card(character: Character) -> str:
     )
     lines.append("技能：" + "、".join(f"{to_zh(k)} {v}" for k, v in skills))
     if character.get("gear"):
-        lines.append("装备：" + "、".join(character["gear"][:4]))
+        lines.append("装备：" + "、".join(gear.names(character["gear"])[:4]))
     return "\n".join(lines)
 
 
@@ -300,13 +302,13 @@ def add_gear(conn, group_id: str, owner_qq: str, item: str) -> bool:
     name = (item or "").strip()[:40]
     if not name:
         return False
-    gear = list(card.get("gear") or [])
-    if name not in gear:
-        gear.append(name)
+    raw = list(card.get("gear") or [])
+    if not gear.has(raw, name):
+        raw.append(name)
     conn.execute(
         "UPDATE characters SET gear = ?, updated_at = ?"
         " WHERE group_id = ? AND owner_qq = ?",
-        (json.dumps(gear, ensure_ascii=False), _now(), group_id, str(owner_qq)),
+        (json.dumps(raw, ensure_ascii=False), _now(), group_id, str(owner_qq)),
     )
     conn.commit()
     return True
@@ -318,14 +320,14 @@ def remove_gear(conn, group_id: str, owner_qq: str, item: str) -> bool:
     if card is None:
         return False
     name = (item or "").strip()
-    gear = list(card.get("gear") or [])
-    if not name or name not in gear:
+    raw = list(card.get("gear") or [])
+    if not name or not gear.has(raw, name):
         return False
-    gear.remove(name)
     conn.execute(
         "UPDATE characters SET gear = ?, updated_at = ?"
         " WHERE group_id = ? AND owner_qq = ?",
-        (json.dumps(gear, ensure_ascii=False), _now(), group_id, str(owner_qq)),
+        (json.dumps(gear.remove(raw, name), ensure_ascii=False),
+         _now(), group_id, str(owner_qq)),
     )
     conn.commit()
     return True

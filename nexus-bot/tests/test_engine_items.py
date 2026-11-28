@@ -62,9 +62,9 @@ def test_master_hands_over_the_stake(env):
     """主人给木桩（原文 :90）——之前只有台词没有物品。"""
     conn, save, story, ex = env
     save.set_scene("a2.master")
-    assert "take_stake" in [a.id for a in ex.catalog()]
+    assert "talk:master:木桩" in [a.id for a in ex.catalog()]
 
-    report = ex.perform("take_stake")
+    report = ex.perform("talk:master:木桩")
     assert report.ok
     card = save.card("u1")
     assert card.has_item("木桩")
@@ -74,8 +74,8 @@ def test_master_hands_over_the_stake(env):
 def test_stake_is_idempotent(env):
     conn, save, story, ex = env
     save.set_scene("a2.master")
-    ex.perform("take_stake")
-    ex.perform("take_stake")
+    ex.perform("talk:master:木桩")
+    ex.perform("talk:master:木桩")
     assert save.card("u1").item_names().count("木桩") == 1
 
 
@@ -102,6 +102,36 @@ def test_fridge_loot_grants_all_five_items(env):
     names = save.card("u1").item_names()
     for item in ("人头", "伏特加", "血腥玛丽混合物", "腌芦笋", "磨砂玻璃"):
         assert item in names, item
+    assert save.card("u1").find_item("伏特加").value_eb == 500
+
+
+def test_fridge_melee_break_uses_member_gear_tag(env):
+    conn, save, story, ex = env
+    save.set_scene("a2.office_in")
+    assert "break_fridge" not in [a.id for a in ex.catalog()]
+
+    from engine import ops as O
+
+    O.Ops(story, save).grant("u1", "中型近战武器")
+    assert "break_fridge" in [a.id for a in ex.catalog()]
+    assert ex.perform("break_fridge").ok
+    assert "office_head" in save.clues()
+
+
+def test_office_head_accepts_each_original_skill(env):
+    conn, save, story, _ex = env
+    save.set_scene("a2.office_in")
+
+    class _Fixed:
+        def roll(self, sides):
+            assert sides == 10
+            return 10
+
+    ex = A.Executor(story, save, roller=_Fixed())
+    report = ex.perform("clue:office_head", skill="图书馆检索")
+    assert report.ok, report.reason
+    assert report.rolled[0].skill == "图书馆检索"
+    assert "office_head" in save.clues()
 
 
 # ---------- 芭芭拉的人情 ----------
@@ -125,6 +155,21 @@ def test_return_head_consumes_it_and_marks_favor(env):
 
     assert ex.perform("return_head").ok
     assert not save.card("u1").has_item("人头"), "交出去了就不在身上"
+
+
+def test_return_head_uses_remote_contact_atom(env):
+    conn, save, story, ex = env
+    save.set_scene("a2.office_in")
+    save.conn.execute(
+        "UPDATE characters SET gear = ? WHERE group_id = 'qq:1' AND owner_qq = 'u1'",
+        (json.dumps([{"name": "人头", "kind": "quest"}]),),
+    )
+    save.conn.commit()
+
+    assert ex.perform("return_head").ok
+    contacts = save.events(5, kinds=("contact",))
+    assert contacts
+    assert "芭芭拉" in contacts[0]["summary"]
     assert save.has_flag("favor:barbara")
 
 
@@ -133,7 +178,7 @@ def test_return_head_consumes_it_and_marks_favor(env):
 
 def test_stake_heart_needs_both_battle_won_and_stake(env):
     conn, save, story, ex = env
-    save.set_scene("a3.church")
+    save.set_scene("a3.chapel")
     save.set_battle_result("won")
 
     # 有胜利但没有木桩：不能钉
@@ -152,7 +197,7 @@ def test_stake_heart_needs_both_battle_won_and_stake(env):
 
 def test_stake_heart_sets_the_flag(env):
     conn, save, story, ex = env
-    save.set_scene("a3.church")
+    save.set_scene("a3.chapel")
     save.set_battle_result("won")
     save.conn.execute(
         "UPDATE characters SET gear = ? WHERE group_id = 'qq:1' AND owner_qq = 'u1'",
@@ -166,7 +211,7 @@ def test_stake_heart_sets_the_flag(env):
 
 def test_behead_needs_only_a_win(env):
     conn, save, story, ex = env
-    save.set_scene("a3.church")
+    save.set_scene("a3.chapel")
     assert "behead" not in [a.id for a in ex.catalog()]
     save.set_battle_result("won")
     assert "behead" in [a.id for a in ex.catalog()]

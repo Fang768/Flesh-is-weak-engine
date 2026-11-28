@@ -46,6 +46,12 @@ def _conn():
         CREATE TABLE campaign_flags (campaign_id INTEGER, name TEXT,
             value TEXT DEFAULT '', created_at TEXT,
             PRIMARY KEY (campaign_id, name));
+        CREATE TABLE trigger_history (campaign_id INTEGER, trigger_id TEXT,
+            scene TEXT DEFAULT '', timing TEXT DEFAULT '', fired_at TEXT,
+            PRIMARY KEY (campaign_id, trigger_id));
+        CREATE TABLE pending_triggers (campaign_id INTEGER, trigger_id TEXT,
+            scene TEXT DEFAULT '', timing TEXT DEFAULT '', created_at TEXT,
+            PRIMARY KEY (campaign_id, trigger_id));
         CREATE TABLE characters (id INTEGER PRIMARY KEY, group_id TEXT,
             owner_qq TEXT, name TEXT, template TEXT, concept TEXT, stats TEXT,
             skills TEXT, gear TEXT, perks TEXT, state TEXT,
@@ -240,6 +246,25 @@ def test_cards_lists_characters(sv):
     assert kinds == ["red"]
 
 
+def test_card_sp_falls_back_to_worn_armor(sv):
+    """state 没写 sp 时，读穿在身上的护甲 SP；写了 sp 则以它为准。"""
+    sv.conn.execute(
+        "INSERT INTO characters (group_id, owner_qq, name, template, stats,"
+        " skills, gear, perks, state, created_at, updated_at)"
+        " VALUES ('qq:1','u3','甲','独狼','{}','{}','[]','[]',?,'x','x')",
+        (json.dumps({"armor": {"name": "凯夫拉", "sp": 11}}),),
+    )
+    sv.conn.execute(
+        "INSERT INTO characters (group_id, owner_qq, name, template, stats,"
+        " skills, gear, perks, state, created_at, updated_at)"
+        " VALUES ('qq:1','u4','乙','独狼','{}','{}','[]','[]',?,'x','x')",
+        (json.dumps({"sp": 5, "armor": {"name": "凯夫拉", "sp": 11}}),),
+    )
+    sv.conn.commit()
+    assert sv.card("u3").sp == 11
+    assert sv.card("u4").sp == 5
+
+
 def test_save_never_writes_player_state(sv):
     """这一版玩家状态**只读**：防止和 roster/easy_roster 抢写。"""
     public = [n for n in dir(SV.Save) if not n.startswith("_")]
@@ -265,6 +290,14 @@ def test_item_roundtrip_quest_keeps_kind():
     payload = item.to_json()
     assert payload == {"name": "木桩", "kind": "quest", "source": "story"}
     assert SV.as_item(payload) == item
+
+
+def test_item_roundtrip_keeps_static_value():
+    item = SV.Item(name="伏特加", kind="quest", source="story",
+                   value_eb=500)
+    payload = item.to_json()
+    assert payload["value_eb"] == 500
+    assert SV.as_item(payload).value_eb == 500
 
 
 def test_as_item_accepts_strings_and_items():
@@ -303,6 +336,74 @@ def test_world_items_include_quest_items(sv):
     )
     sv.conn.commit()
     assert C.Item("木桩").matches(C.Context(world=sv.world()))
+
+
+# ---------- 角色条件：装备标签 / 义体 / 属性 / 状态 / 环境 ----------
+
+
+def _insert_actor(sv, owner, *, role, stats, gear, cyber, hp=40, max_hp=40):
+    sv.conn.execute(
+        "INSERT INTO characters (group_id, owner_qq, name, template, concept,"
+        " stats, skills, gear, perks, state, created_at, updated_at)"
+        " VALUES ('qq:1',?,? ,?,'',?, '{}',?,'[]',?,'x','x')",
+        (owner, owner, role, json.dumps(stats), json.dumps(gear),
+         json.dumps({"hp": hp, "max_hp": max_hp, "sp": 11, "eb": 500,
+                     "cyber": cyber})),
+    )
+    sv.conn.commit()
+
+
+def test_world_builds_member_gear_and_cyberware_conditions(sv):
+    _insert_actor(
+        sv, "u1", role="独狼",
+        stats={"COOL": 8, "REF": 7},
+        gear=["中型近战武器", "中型手枪", "演出票"],
+        cyber=["赛博义眼", "水平阻尼降噪"], hp=10, max_hp=40,
+    )
+    ctx = C.Context(world=sv.world())
+
+    assert C.Member((("gear_tag", "近战武器"),)).matches(ctx)
+    assert C.Member((("gear_tag", "远程武器"),)).matches(ctx)
+    assert C.Member((("gear_tag", "手枪"),)).matches(ctx)
+    assert C.Member((("cyberware", "水平阻尼降噪"),)).matches(ctx)
+    assert C.Member((("cyberware_tag", "赛博光学组件"),)).matches(ctx)
+    assert C.Member((("role", "独狼"),)).matches(ctx)
+    assert C.Member((("state", "wounded"),)).matches(ctx)
+    assert C.Member((("stat", "COOL", ">=", 8),)).matches(ctx)
+    assert not C.Member((("stat", "COOL", ">=", 9),)).matches(ctx)
+
+
+def test_environment_flags_become_world_tags(sv):
+    sv.mark_flag("env:黑暗")
+    sv.mark_flag("env:下雨")
+    ctx = C.Context(world=sv.world())
+    assert C.Environment("黑暗").matches(ctx)
+    assert C.Environment("下雨").matches(ctx)
+    assert not C.Environment("强光").matches(ctx)
+
+
+def test_story_exit_can_require_any_member_with_melee_weapon(sv):
+    _insert_actor(
+        sv, "u1", role="独狼", stats={"COOL": 6},
+        gear=["中型近战武器"], cyber=[],
+    )
+    raw = {
+        "id": "door",
+        "acts": [{"id": "a1", "scenes": [
+            {
+                "id": "s1", "name": "走廊", "text": "",
+                "exits": [{
+                    "to": "s2",
+                    "when": {"member": {"gear_tag": "近战武器"}},
+                }],
+            },
+            {"id": "s2", "name": "门后", "ending": "e"},
+        ]}],
+        "endings": {"e": "完"},
+    }
+    story = S.compile_dict(raw)
+    got = story.available("s1", C.Context(world=sv.world()))
+    assert [edge.to for edge in got] == ["s2"]
 
 
 # ---------- 记忆与牌面 ----------
@@ -388,14 +489,14 @@ def test_story_plus_save_answers_where_can_i_go(sv):
     story = S.compile_story("opera")
     sv.set_scene("a2.office")
 
-    # 没撬锁技能：只有出口可走（闸门要 skill 匹配）
+    # 门的换场是 object Action，不再是场景 Edge
     cold = C.Context(world=sv.world())
     assert {e.to for e in story.available("a2.office", cold)} == {"a2.master"}
+    assert "a2.office_in" in story.action_moves("a2.office")
 
-    # 说有撬锁技能：闸门也亮起来
+    # Skill 只影响 Action 内的检定，不再篡改场景边集合
     warm = C.Context(world=sv.world(), skill="撬锁")
-    assert {e.to for e in story.available("a2.office", warm)} == {
-        "a2.master", "a2.office_in", "a2.office"}
+    assert {e.to for e in story.available("a2.office", warm)} == {"a2.master"}
 
 
 def test_conditional_exit_unlocks_after_mark(sv):

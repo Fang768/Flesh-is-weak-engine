@@ -2,6 +2,38 @@
   "id": "opera",
   "title": "歌剧院之夜",
   "premise": "洛克林增强组件公司执行工程师的女儿露西失踪了。七名女性在四个星期内从大学区消失，而委托人的代表给每人开价 2000 EB。你们是被推荐的人。",
+  "secrets": [
+    {
+      "id": "master_plan",
+      "text": "整场委托是爱乐吸血鬼的「主人」安排的。莱茵迈耶的代表只是中间人，真正的目的是借边缘行者之手处理鲁思文，同时不让 NCPD 或公众知道爱乐吸血鬼与凶手的关联。",
+      "source": "playbook_opera.txt:11-12,23",
+      "tags": ["幕后", "主人", "委托"]
+    },
+    {
+      "id": "russwin_goal",
+      "text": "鲁思文勋爵已经变成赛博精神病，却仍相信自己是真正的吸血鬼。他绑架七名女性，想制造一个以芭芭拉·达尔为原型的「终极吸血鬼新娘」。",
+      "source": "playbook_opera.txt:11-12",
+      "tags": ["鲁思文", "芭芭拉", "失踪案"]
+    },
+    {
+      "id": "barbara_husband",
+      "text": "办公室冰箱里的人头属于芭芭拉已故的丈夫肯尼思·达尔。她几个月前发现坟墓被盗，一直在私下调查，并表示自己曾多次被跟踪。",
+      "source": "playbook_opera.txt:82",
+      "tags": ["芭芭拉", "人头", "办公室里线"]
+    },
+    {
+      "id": "clown_monk_escape",
+      "text": "小丑和僧侣如果在歌剧院逃走，会在联合教堂门口再次出现；两人都死时，门口守卫遭遇应被跳过。",
+      "source": "playbook_opera.txt:57,94",
+      "tags": ["小丑", "僧侣", "二次遭遇"]
+    },
+    {
+      "id": "lucy_fate",
+      "text": "鲁思文死后，挂毯后的医疗舱里有六名被改造成芭芭拉容貌的女性；只有露西仍有意识，其余人已经被脑白质切除。",
+      "source": "playbook_opera.txt:104,107",
+      "tags": ["露西", "结局", "医疗舱"]
+    }
+  ],
   "scripts": {
     "opera_clown": {
       "targets": {
@@ -143,18 +175,17 @@
             {
               "id": "student",
               "type": "npc",
-              "label": "学生",
+              "label": "抱着论文夹的学生",
               "keywords": [
                 "学生",
                 "公交站",
                 "论文"
               ],
-              "voice": "叽叽喳喳、爱八卦、说一半就跑去赶车",
-              "personality": "怕惹事，但爱聊八卦",
+              "voice": "焦虑、烦躁，边骂导师边看公交时刻",
+              "personality": "论文压力大到顾不上礼貌",
               "knows": [
                 "心理学导师亨特弗从来不回论文邮件",
-                "亨特弗的办公室在社科楼四楼，门总是锁着",
-                "演出是本周最大的事，吸血鬼的秀很时尚"
+                "亨特弗的办公室在社科楼四楼，门总是锁着"
               ],
               "topics": [
                 {
@@ -172,23 +203,38 @@
                   "sets": [
                     {"talked": {"npc": "student", "topic": "论文"}}
                   ]
-                },
+                }
+              ]
+            },
+            {
+              "id": "student_skeptic",
+              "type": "npc",
+              "label": "骂吸血鬼笑话的学生",
+              "keywords": ["学生", "演出", "绑架", "NCPD"],
+              "voice": "愤世嫉俗、语速很快",
+              "personality": "觉得吸血鬼演出是笑话，但对失踪案是真的愤怒",
+              "topics": [
                 {
-                  "id": "吸血鬼",
-                  "label": "打听吸血鬼和失踪案",
-                  "keywords": [
-                    "吸血鬼",
-                    "担心",
-                    "街上有消息"
-                  ],
-                  "check": {"skill": "街头智慧", "dv": 13},
+                  "id": "失踪案",
+                  "label": "问他对七人失踪怎么看",
+                  "keywords": ["失踪", "绑架", "NCPD", "保安"],
                   "reveals": [
-                    {"clue": "students_vamp"}
+                    {"text": "「七个人失踪不是小事。NCPD 该做点什么，校园保安根本没用。」"}
                   ],
                   "sets": [
-                    {"talked": {"npc": "student", "topic": "吸血鬼"}}
+                    {"talked": {"npc": "student_skeptic", "topic": "失踪案"}}
                   ]
-                },
+                }
+              ]
+            },
+            {
+              "id": "student_fashion",
+              "type": "npc",
+              "label": "等着看演出的学生",
+              "keywords": ["学生", "派对", "演出", "时尚"],
+              "voice": "兴奋、轻浮，只想谈派对",
+              "personality": "把演出当成本周最重要的社交事件",
+              "topics": [
                 {
                   "id": "演出",
                   "label": "问那场歌剧院演出",
@@ -202,7 +248,71 @@
                     {"clue": "students_party"}
                   ],
                   "sets": [
-                    {"talked": {"npc": "student", "topic": "演出"}}
+                    {"talked": {"npc": "student_fashion", "topic": "演出"}}
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "student_night",
+              "type": "npc",
+              "label": "担心夜路的学生",
+              "keywords": ["学生", "演员", "夜路", "安全"],
+              "voice": "兴奋里带着一点不安",
+              "personality": "喜欢戏剧演员，但不愿承认自己害怕夜路",
+              "topics": [
+                {
+                  "id": "夜路",
+                  "label": "问他为什么说不要独自走夜路",
+                  "keywords": ["夜路", "演员", "绑架"],
+                  "reveals": [
+                    {"text": "「绑架是真的。人都不该自己走夜路。」"}
+                  ],
+                  "sets": [
+                    {"talked": {"npc": "student_night", "topic": "夜路"}}
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "student_vamp",
+              "type": "npc",
+              "label": "替吸血鬼说话的学生",
+              "keywords": ["学生", "吸血鬼", "担心", "失踪"],
+              "voice": "压低声线，像在分享什么不得了的秘密",
+              "personality": "迷恋吸血鬼文化，也爱传播街头消息",
+              "topics": [
+                {
+                  "id": "吸血鬼",
+                  "label": "打听吸血鬼和失踪案",
+                  "keywords": ["吸血鬼", "担心", "街上有消息"],
+                  "check": {"skill": "街头智慧", "dv": 13},
+                  "reveals": [
+                    {"clue": "students_vamp"}
+                  ],
+                  "sets": [
+                    {"talked": {"npc": "student_vamp", "topic": "吸血鬼"}}
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "student_muscle",
+              "type": "npc",
+              "label": "炫耀肌肉的学生",
+              "keywords": ["学生", "健身", "肌肉", "约会"],
+              "voice": "自信过头，三句话不离自己的二头肌",
+              "personality": "把失踪案当成扫兴话题，更关心约会",
+              "topics": [
+                {
+                  "id": "健身",
+                  "label": "听他炫耀 A1 级肌肉",
+                  "keywords": ["健身", "肌肉", "约会"],
+                  "reveals": [
+                    {"text": "「最优质的 A1 级肌肉就在这里。绑架太不酷了，宝贝们都不愿出门约会。」"}
+                  ],
+                  "sets": [
+                    {"talked": {"npc": "student_muscle", "topic": "健身"}}
                   ]
                 }
               ]
@@ -233,7 +343,7 @@
           "gates": [],
           "exits": [
             {
-              "to": "a1.opera",
+              "to": "a1.opera_intro",
               "label": "都拿到票了，进场吧",
               "when": {"item": "演出票"},
               "steps": [
@@ -248,22 +358,10 @@
           ]
         },
         {
-          "id": "a1.opera",
-          "name": "歌剧院之夜",
-          "map": "opera_hall",
-          "text": "日落之后，交响乐厅门口排起长队。一辆显然风光不再的校园保安浮空车停在门外，两名保安指挥着人群。\n\n大厅里，血红色的蜡烛、人皮缝成的地毯、上百个戴着獠牙的观众。舞台上的演出正到高潮，然后——尖叫声。\n\n一个博佐帮的赛博狂徒（他们叫他「小丑」）从幕布后走出来，穿着棕色长袍的审判官和尚紧随其后。人群倒退。",
-          "npcs": [
-            {
-              "key": "clown",
-              "name": "小丑",
-              "voice": "尖利、戏谑、把杀人当表演"
-            },
-            {
-              "key": "monk",
-              "name": "僧侣",
-              "voice": "低沉、几乎没有情绪、只说必要的话"
-            }
-          ],
+          "id": "a1.opera_intro",
+          "name": "歌剧院：演出",
+          "text": "日落刚过，交响乐厅外排起长队。校园保安的浮空车停在门外，两名保安指挥人群。通过 DV9 的觉察，可以发现他们装着吸血鬼义体。\n\n大厅有四根磨损的大理石柱和敞开的大门。黑西装、高顶帽、红斗篷的门童挥着手杖招呼客人，穿滑稽戏服的人绕着他跳舞。吸血鬼用赛博义眼读取门票，没有人检查武器。\n\n红幕、老电影全息图、双胞胎舞者和铺着塑料布的礼堂座位一路延伸到舞台。侍者分发合成丝手帕，假树和白色挂毯之间播放着《天鹅湖》。\n\n灯光暗下，《德古拉》开演。经典恐怖电影和未来舞台技术混在一起，半裸的表演者向彼此和观众抛洒假血。\n\n然后，后台传来一声喊叫：「你们两个不能在这后面。」紧接着是枪声。",
+          "npcs": [],
           "clues": [
             {
               "id": "opera_guards",
@@ -277,6 +375,57 @@
               ]
             }
           ],
+          "gates": [],
+          "triggers": [
+            {
+              "id": "opera_gunshots",
+              "event": "scene_beat",
+              "match": {"beat": "演出被枪声打断"},
+              "once": true,
+              "steps": [
+                {"op": "record", "kind": "note", "text": "后台枪响，演出变成混战"},
+                {"op": "move", "to": "a1.opera"},
+                {"op": "battle", "action": "enter"}
+              ],
+              "note": "小丑与僧侣出现，三方混战开始",
+              "source": "playbook_opera.txt:47-51"
+            }
+          ],
+          "exits": []
+        },
+        {
+          "id": "a1.opera",
+          "name": "歌剧院：混战",
+          "map": "opera_hall",
+          "text": "枪声不是演出的一部分。人群尖叫着逃散，血红色的蜡烛、塑料座椅和散落的假血让大厅彻底陷入混乱。\n\n舞台方向，一个博佐帮的赛博狂徒从幕布后走出，他被称为「小丑」。穿棕色长袍的审判官和尚紧随其后。\n\n同样数量的爱乐吸血鬼拔出武器，朝小丑和僧侣冲去；如果玩家攻击他们，他们也会还手。前三轮里，尖叫声让所有检定承受 −4。\n\n小丑和僧侣在前两轮把攻击分给玩家与吸血鬼。若战斗拖过三轮、其中一人重伤或任一人到达致命伤，他们会试图逃跑；逃不掉时，就引爆藏在念珠或水气球里的穿甲手榴弹。",
+          "npcs": [],
+          "interactables": [
+            {
+              "id": "clown",
+              "type": "npc",
+              "label": "小丑",
+              "keywords": ["小丑", "博佐帮", "赛博狂徒"],
+              "voice": "尖利、戏谑、把杀人当表演",
+              "personality": "把混战当成一场失控的舞台事故",
+              "secret": [
+                "他和僧侣是鲁思文勋爵的副官",
+                "逃不掉时会引爆藏在念珠里的穿甲手榴弹"
+              ]
+            },
+            {
+              "id": "monk",
+              "type": "npc",
+              "label": "僧侣",
+              "keywords": ["僧侣", "审判官和尚", "长袍"],
+              "voice": "低沉、几乎没有情绪、只说必要的话",
+              "personality": "冷酷、精确，把战斗视为必须完成的仪式",
+              "secret": [
+                "他和僧侣是鲁思文勋爵的副官",
+                "逃不掉时会引爆藏在水气球里的穿甲手榴弹"
+              ]
+            }
+          ],
+          "clues": [],
           "gates": [],
           "encounter": {
             "range_m": 10,
@@ -332,9 +481,42 @@
             ],
             "on_lose": "ending:opera_dead",
             "note": "小丑与僧侣先互殴吸血鬼，被玩家攻击才还手；前 3 轮所有检定 −4（有水平阻尼降噪免疫）",
-            "on_win": "a2.noodles"
+            "on_win": "a1.aftermath"
           },
           "exits": []
+        },
+        {
+          "id": "a1.aftermath",
+          "name": "歌剧院余波",
+          "text": "枪声停下后，大厅的灯光暗了下去。黑暗里亮起几十双红色的眼睛，蝙蝠翅膀的扑动声从四周响起。\n\n「主人」从全息烟雾中走出。他的《德古拉》演出成了一场灾难，一些「孩子」死了，但他没有向你们报复。他让你们立即离开，并说之后可能还会召唤你们。\n\n街道空无一人。校园保安的浮空车也已经消失。你们有时间休整和疗伤。",
+          "npcs": [],
+          "interactables": [
+            {
+              "id": "master",
+              "type": "npc",
+              "label": "主人",
+              "keywords": ["主人", "爱乐吸血鬼", "余波", "离开"],
+              "voice": "悲痛却仍然像在舞台上念台词",
+              "personality": "把死亡、威胁和恩准都包装成戏剧",
+              "memory": {},
+              "knows": [
+                "小丑和僧侣是鲁思文勋爵的副官",
+                "爱乐吸血鬼暂时不会报复玩家",
+                "之后可能再次召唤玩家"
+              ],
+              "secret": [
+                "整场委托都是爱乐吸血鬼安排来处理鲁思文的"
+              ]
+            }
+          ],
+          "clues": [],
+          "gates": [],
+          "exits": [
+            {
+              "to": "a2.noodles",
+              "label": "离开歌剧院，等代表的下一条消息"
+            }
+          ]
         }
       ]
     },
@@ -346,31 +528,8 @@
         {
           "id": "a2.noodles",
           "name": "拉面车接头",
-          "text": "几天后，一顿宵夜。拉面车的蒸汽后面坐着一个吸血鬼，自我介绍叫雷菲尔德。\n\n他把一个信封推过油腻的台面：「午夜钟声敲响的时候，来歌剧院见『主人』。」\n\n说完他鞠了一躬，和其他吸血鬼一起散进人群。",
-          "npcs": [
-            {
-              "key": "rayfield",
-              "name": "雷菲尔德",
-              "voice": "礼貌、做作、像在演一出维多利亚剧",
-              "knows": [
-                "午夜钟声敲响时，在歌剧院见「主人」",
-                "爱乐吸血鬼会在演出上露面"
-              ],
-              "secret": [
-                "他们其实在替「主人」物色能处理鲁思文的人"
-              ]
-            },
-            {
-              "key": "student",
-              "name": "学生",
-              "voice": "在草坪上边吃边聊，随口吐槽",
-              "knows": [
-                "心理学专业的论文一个都没被接受，学生都慌了",
-                "亨特弗教授从来不回论文邮件，办公室总是锁着",
-                "刚才那场派对很热闹，没听说有学生受伤"
-              ]
-            }
-          ],
+          "text": "几天后，夜城大学自助餐厅外的学生广场挤满了人。草坪上到处是端着合成食物聊天、休息的学生，校园保安不见踪影。\n\n校园中心停着一辆拥挤的拉面车。代表的消息说：买一碗特大号粗磨面条，记得戴一顶绿帽子。\n\n正确点单后，一名戴着几乎成为制服般浓重眼影、露出獠牙的人会从人群里靠近。他自我介绍叫雷菲尔德。",
+          "npcs": [],
           "clues": [
             {
               "id": "noodles_vamp",
@@ -384,11 +543,180 @@
               ]
             }
           ],
+          "interactables": [
+            {
+              "id": "counter",
+              "type": "object",
+              "label": "拉面车点单台",
+              "keywords": [
+                "拉面",
+                "点单",
+                "粗磨面",
+                "绿帽子"
+              ],
+              "actions": [
+                {
+                  "id": "order_noodles",
+                  "label": "按暗号买一碗特大号粗磨面条",
+                  "trigger": ["点餐", "买面", "粗磨面", "特大号", "绿帽子"],
+                  "when": {"not": {"flag": "met:rayfield"}},
+                  "steps": [
+                    {"op": "mark", "kind": "flag", "id": "met:rayfield"},
+                    {"op": "record", "kind": "note", "text": "按暗号点了特大号粗磨面条，雷菲尔德从人群中靠近"}
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "party_student",
+              "type": "npc",
+              "label": "聊派对的学生",
+              "keywords": ["派对", "学生", "保安"],
+              "voice": "边吃边聊，语速很快",
+              "personality": "爱凑热闹，对危险后知后觉",
+              "topics": [
+                {
+                  "id": "派对",
+                  "label": "问问歌剧院派对后来怎样了",
+                  "keywords": ["派对", "保安", "学生受伤"],
+                  "reveals": [
+                    {"text": "歌剧院派对后学生没有受伤，但现场人太多，保安完全失控。"}
+                  ],
+                  "sets": [
+                    {"talked": {"npc": "party_student", "topic": "派对"}}
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "student",
+              "type": "npc",
+              "label": "抱怨论文的学生",
+              "keywords": ["论文", "导师", "办公室"],
+              "voice": "焦虑、烦躁，边说边翻论文",
+              "personality": "被论文和导师逼得快崩溃",
+              "knows": [
+                "心理学专业的论文一个都没被接受",
+                "亨特弗教授从来不回论文邮件",
+                "亨特弗的办公室总是锁着"
+              ],
+              "topics": [
+                {
+                  "id": "论文",
+                  "label": "追问亨特弗为什么不回论文",
+                  "keywords": ["导师", "邮件", "论文", "办公室"],
+                  "reveals": [
+                    {"text": "亨特弗教授从来不回邮件，办公时间也不在；他的办公室一直锁着。"}
+                  ],
+                  "sets": [
+                    {"talked": {"npc": "student", "topic": "论文"}}
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "food_student",
+              "type": "npc",
+              "label": "吃煎饼味肉丸的学生",
+              "keywords": ["煎饼", "肉丸", "粗粮"],
+              "voice": "困惑又兴奋，嘴里塞着东西",
+              "personality": "对食堂的奇怪味道异常宽容",
+              "topics": [
+                {
+                  "id": "煎饼",
+                  "label": "问他肉丸到底是什么味道",
+                  "keywords": ["煎饼", "肉丸", "粗粮"],
+                  "reveals": [
+                    {"text": "肉丸尝起来像煎饼，学生坚持说这意外地还不错。"}
+                  ],
+                  "sets": [
+                    {"talked": {"npc": "food_student", "topic": "煎饼"}}
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "intern_student",
+              "type": "npc",
+              "label": "拿到实习的学生",
+              "keywords": ["实习", "Zhirafa", "喝酒"],
+              "voice": "兴奋、得意，正在约人庆祝",
+              "personality": "刚拿到实习，暂时不关心校园里的失踪案",
+              "topics": [
+                {
+                  "id": "实习",
+                  "label": "恭喜他拿到实习",
+                  "keywords": ["实习", "公司", "喝酒"],
+                  "reveals": [
+                    {"text": "他刚拿到 Zhirafa 的暑期实习，准备今晚拉人去喝酒。"}
+                  ],
+                  "sets": [
+                    {"talked": {"npc": "intern_student", "topic": "实习"}}
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "vampire_crowd",
+              "type": "npc",
+              "label": "人群中的爱乐吸血鬼",
+              "keywords": ["吸血鬼", "人群", "浓重眼影", "獠牙"],
+              "voice": "没有对话，只是混在学生中观察",
+              "personality": "保持社交距离，避免成为注意中心",
+              "visible_if": {
+                "any": [
+                  {"clue": "noodles_vamp"},
+                  {"flag": "met:rayfield"}
+                ]
+              },
+              "count": "=pc*2",
+              "role": "crowd",
+              "if_combat": {
+                "action": "escape",
+                "method": "烟雾弹",
+                "leave_behind": "便条",
+                "hostile_only_if_attacked": true
+              },
+              "topics": []
+            },
+            {
+              "id": "rayfield",
+              "type": "npc",
+              "label": "雷菲尔德",
+              "keywords": ["雷菲尔德", "吸血鬼", "邀请", "主人"],
+              "voice": "礼貌、做作、像在演一出维多利亚剧",
+              "personality": "享受戏剧性的仪式感，但说话有分寸",
+              "visible_if": {"flag": "met:rayfield"},
+              "memory": {},
+              "knows": [
+                "午夜钟声敲响时，在歌剧院见「主人」",
+                "爱乐吸血鬼会在演出上露面"
+              ],
+              "secret": [
+                "他们其实在替「主人」物色能处理鲁思文的人"
+              ],
+              "topics": [
+                {
+                  "id": "午夜邀请",
+                  "label": "接过雷菲尔德的信封",
+                  "keywords": ["信封", "邀请", "午夜", "主人"],
+                  "reveals": [
+                    {"text": "雷菲尔德递来一封邀请：午夜钟声敲响时，去歌剧院见「主人」。随后他鞠躬，和其他吸血鬼散回人群。"}
+                  ],
+                  "sets": [
+                    {"talked": {"npc": "rayfield", "topic": "午夜邀请"}}
+                  ]
+                }
+              ]
+            }
+          ],
           "gates": [],
           "exits": [
             {
               "to": "a2.master",
-              "label": "约的是午夜，去歌剧院赴约"
+              "label": "约的是午夜，去歌剧院赴约",
+              "visible_if": {"talked": {"npc": "rayfield", "topic": "午夜邀请"}},
+              "when": {"talked": {"npc": "rayfield", "topic": "午夜邀请"}}
             },
             {
               "to": "a2.office",
@@ -403,16 +731,47 @@
           "text": "社科楼四楼俯瞰着校园和附近大学区的主要街道。亨特弗教授的办公室在走廊尽头。\n\n门上贴满了便签——心理学专业的学生们留下的话，潦草、急切，程度不一的绝望。门锁着，是老式的机械锁，门缝里透出一点屏幕的蓝光。",
           "npcs": [],
           "clues": [],
-          "gates": [
+          "interactables": [
             {
-              "id": "office_lock",
-              "skill": "撬锁",
-              "dv": 9,
-              "next": "a2.office_in",
-              "fail": "a2.office",
-              "note": "原文：DV9 撬锁；也可以用 DV13 运动，或持有近战武器自动成功（playbook_opera.txt:77）"
+              "id": "office_door",
+              "type": "object",
+              "label": "锁着的办公室门",
+              "keywords": ["门", "门锁", "办公室", "机械锁"],
+              "actions": [
+                {
+                  "id": "pick_office_lock",
+                  "label": "撬开老式机械锁（DV9）",
+                  "trigger": ["撬锁", "开锁", "门锁"],
+                  "steps": [
+                    {"op": "roll", "skill": "撬锁", "dv": 9},
+                    {"op": "record", "kind": "note", "text": "撬开了亨特弗办公室的机械锁", "when": "success"},
+                    {"op": "move", "to": "a2.office_in", "when": "success"}
+                  ]
+                },
+                {
+                  "id": "force_office_door",
+                  "label": "用运动强行撞开门（DV13）",
+                  "trigger": ["撞门", "踹门", "强行", "运动"],
+                  "steps": [
+                    {"op": "roll", "skill": "运动", "dv": 13},
+                    {"op": "record", "kind": "note", "text": "强行撞开了亨特弗办公室的门", "when": "success"},
+                    {"op": "move", "to": "a2.office_in", "when": "success"}
+                  ]
+                },
+                {
+                  "id": "break_office_door",
+                  "label": "用近战武器破坏门锁",
+                  "trigger": ["近战武器", "砸门", "劈门", "破坏门锁"],
+                  "when": {"member": {"gear_tag": "近战武器"}},
+                  "steps": [
+                    {"op": "record", "kind": "note", "text": "用近战武器破坏了亨特弗办公室的门锁"},
+                    {"op": "move", "to": "a2.office_in"}
+                  ]
+                }
+              ]
             }
           ],
+          "gates": [],
           "exits": [
             {
               "to": "a2.master",
@@ -512,13 +871,23 @@
                   ]
                 },
                 {
+                  "id": "break_fridge",
+                  "label": "用近战武器破坏冰箱锁",
+                  "trigger": ["近战武器", "砸开冰箱", "劈开冰箱", "破坏冰箱锁"],
+                  "when": {"member": {"gear_tag": "近战武器"}},
+                  "steps": [
+                    {"op": "reveal", "ref": "clue:office_head"},
+                    {"op": "mark", "kind": "clue", "id": "office_head"}
+                  ]
+                },
+                {
                   "id": "loot_fridge",
                   "label": "把冰箱里的东西装走",
                   "when": {"clue": "office_head"},
                   "trigger": ["装走", "带走", "拿走", "收走", "冰箱"],
                   "steps": [
                     {"op": "grant", "item": "人头", "kind": "quest"},
-                    {"op": "grant", "item": "伏特加", "kind": "quest"},
+                    {"op": "grant", "item": "伏特加", "kind": "quest", "value_eb": 500},
                     {"op": "grant", "item": "血腥玛丽混合物", "kind": "quest"},
                     {"op": "grant", "item": "腌芦笋", "kind": "quest"},
                     {"op": "grant", "item": "磨砂玻璃", "kind": "quest"},
@@ -536,8 +905,13 @@
               "trigger": ["还给", "归还", "芭芭拉", "人头"],
               "steps": [
                 {"op": "take", "item": "人头"},
-                {"op": "mark", "kind": "flag", "id": "favor:barbara"},
-                {"op": "record", "kind": "note", "text": "把肯尼思的头还给了芭芭拉·达尔，她欠你们一份人情"}
+                {
+                  "op": "contact",
+                  "target": "芭芭拉·达尔",
+                  "via": "中间人",
+                  "text": "交还肯尼思·达尔的人头；她说明坟墓被盗，并感谢你们保守秘密"
+                },
+                {"op": "mark", "kind": "flag", "id": "favor:barbara"}
               ]
             }
           ],
@@ -578,7 +952,11 @@
             {
               "id": "office_head",
               "text": "那颗人头属于已故的肯尼思·达尔——芭芭拉·达尔的亡夫。",
-              "skill": "犯罪学",
+              "skills": [
+                "犯罪学",
+                "图书馆检索",
+                "街头智慧"
+              ],
               "dv": 13,
               "keywords": [
                 "人头",
@@ -599,23 +977,8 @@
         {
           "id": "a2.master",
           "name": "黑暗与光明",
-          "text": "午夜，歌剧院的后台。蜡烛只点了三根，一个穿着旧世界礼服的身影坐在镜子前——「主人」。\n\n「我们有一个必须解决的共同问题。」他慢慢开口，「鲁思文勋爵。他曾经是我们中的一员，现在他只是一个赛博精神病。他带走了七个女人，想给自己造一个『终极吸血鬼新娘』。」\n\n「我们允许你们去杀他，不会报复。我们知道他的巢穴：联合教堂。带上这根木桩。」\n\n他推过来一根削尖的木桩，「把他的心脏钉住——或者做点同样有戏剧性的事。报酬我会通过你们的中间人付清。」",
-          "npcs": [
-            {
-              "key": "master",
-              "name": "主人",
-              "voice": "缓慢、优雅、每个词都像在台上念台词",
-              "knows": [
-                "鲁思文勋爵曾经是爱乐吸血鬼的一员，现在是赛博精神病",
-                "他带走了七个女人，想做「终极吸血鬼新娘」",
-                "他的巢穴在联合教堂，位于南夜城边界另一边",
-                "爱乐吸血鬼允许你们杀他，不会报复"
-              ],
-              "secret": [
-                "这次的委托本身就是爱乐吸血鬼安排的，莱茵迈耶的代表是他们的中间人"
-              ]
-            }
-          ],
+          "text": "午夜，歌剧院外的街区像什么都没有发生过。一名穿华丽黑套装的吸血鬼站在大理石台阶顶端，看到你们后露出獠牙，示意跟他进去。\n\n大厅里，舞者向你们飞吻，仆人端来茶点、樱桃红饮料和无味饼干。随后你们被带过一条走廊，尽头是两扇刻着弗拉德·泰佩斯金色印章的合成木门。门敲三下后华丽地打开。\n\n会客室里点着黑蜡烛，地面铺红地毯，墙上挂红挂毯。房间另一端有两把高背椅和一个闪烁全息火焰的假壁炉。「主人」站在壁炉前，看起来像贝拉·卢戈西的完美翻版。\n\n「我们有一个必须解决的共同问题。」他慢慢开口，「鲁思文勋爵。他曾经是我们中的一员，现在他只是一个赛博精神病。他带走了七个女人，想给自己造一个『终极吸血鬼新娘』。」\n\n「我们允许你们去杀他，不会报复。我们知道他的巢穴：联合教堂。带上这根木桩。」\n\n他推过来一根削尖的木桩，「把他的心脏钉住——或者做点同样有戏剧性的事。报酬我会通过你们的中间人付清。」",
+          "npcs": [],
           "clues": [
             {
               "id": "master_deal",
@@ -630,17 +993,53 @@
               ]
             }
           ],
-          "actions": [
+          "interactables": [
             {
-              "id": "take_stake",
-              "label": "接过主人推来的木桩",
-              "trigger": ["木桩", "接过", "拿上", "带上"],
-              "steps": [
-                {"op": "grant", "item": "木桩", "kind": "quest"},
-                {"op": "record", "kind": "note", "text": "接过主人给的削尖木桩"}
+              "id": "master",
+              "type": "npc",
+              "label": "主人",
+              "keywords": ["主人", "爱乐吸血鬼", "鲁思文", "木桩"],
+              "voice": "缓慢、优雅、每个词都像在台上念台词",
+              "personality": "把危险和政治都包装成一出戏剧",
+              "memory": {},
+              "knows": [
+                "鲁思文勋爵曾经是爱乐吸血鬼的一员，现在是赛博精神病",
+                "他带走了七个女人，想做「终极吸血鬼新娘」",
+                "他的巢穴在联合教堂，位于南夜城边界另一边",
+                "爱乐吸血鬼允许你们杀他，不会报复"
+              ],
+              "secret": [
+                "这次的委托本身就是爱乐吸血鬼安排的，莱茵迈耶的代表是他们的中间人"
+              ],
+              "topics": [
+                {
+                  "id": "木桩",
+                  "label": "接过主人推来的木桩",
+                  "keywords": ["木桩", "接过", "拿上", "带上"],
+                  "steps": [
+                    {"op": "grant", "item": "木桩", "kind": "quest"},
+                    {"op": "record", "kind": "note", "text": "接过主人给的削尖木桩"}
+                  ],
+                  "sets": [
+                    {"talked": {"npc": "master", "topic": "木桩"}}
+                  ]
+                },
+                {
+                  "id": "隐瞒",
+                  "label": "观察主人谈到委托时的措辞",
+                  "keywords": ["允许", "委托", "中间人", "莱茵迈耶"],
+                  "check": {"skill": "察言观色", "dv": 13},
+                  "reveals": [
+                    {"clue": "master_deal"}
+                  ],
+                  "sets": [
+                    {"talked": {"npc": "master", "topic": "隐瞒"}}
+                  ]
+                }
               ]
             }
           ],
+          "actions": [],
           "gates": [],
           "exits": [
             {
@@ -660,7 +1059,7 @@
           "id": "a3.entry",
           "name": "联合教堂：门口",
           "map": "church_gate",
-          "text": "教堂立在战区与大学区的边界上，像一颗被凿空的牙。门上倒挂着一个十字架。\n\n台阶上散落着弹壳。门里传来柴可夫斯基的交响乐，和一种刮擦声，像有人来回踱步。",
+          "text": "教堂立在战区与大学区的边界上，像一颗被凿空的牙。前门敞开着，霓虹灯的「OPEN」标志每隔几秒闪烁一次，像一张等着猎物自己走进来的大嘴；其余所有通往联合教堂的入口都被瓦砾堵死了。\n\n台阶上散落着弹壳。门里传来柴可夫斯基的交响乐，和一种刮擦声，像有人来回踱步。",
           "npcs": [],
           "clues": [
             {
@@ -687,6 +1086,7 @@
                   ]
                 },
                 "label": "小丑",
+                "script": {},
                 "hostile_to": [
                   "pc"
                 ]
@@ -699,6 +1099,7 @@
                   ]
                 },
                 "label": "僧侣",
+                "script": {},
                 "hostile_to": [
                   "pc"
                 ]
@@ -768,24 +1169,85 @@
                 }
               }
             ],
-            "on_win": "a3.church",
+            "on_win": "a3.hall",
             "on_lose": "ending:opera_dead",
             "note": "门口守卫按 playbook_opera.txt:94：只有幸存者守门，蠢蛋数量 = PC−2；只有僧侣→全是审判官和尚，只有小丑→全是博佐帮，都幸存→50/50，都没幸存→跳过遭遇"
           },
           "gates": []
         },
         {
-          "id": "a3.church",
-          "name": "教堂大厅与地下祭坛",
-          "map": "church_nave",
-          "npcs": [
+          "id": "a3.hall",
+          "name": "联合教堂：大厅",
+          "npcs": [],
+          "text": "门框上挂着两个大烛台，血红色的蜡烛把光投在人皮缝成的地毯上。那些皮上还留着零散的帮派纹身。\n\n酒吧区摆着数十张腐烂的桌椅，每张桌上都放着被剥皮的尸体。吧台上是一尊被红蜡覆盖的网络头像。远处的舞台被血色五芒星占据，祭坛似乎由人类遗骸制成。\n\n天花板上吊着一个帮派成员，血一滴一滴落向祭坛。他反复念着「为我们的主举行黑色弥撒」，声音越来越弱。\n\n大厅右侧有一道通向地下的大楼梯。音乐从下方传来，夹着刮擦声和来回踱步的脚步声。",
+          "clues": [],
+          "triggers": [
             {
-              "key": "russwin",
-              "name": "鲁思文勋爵",
-              "voice": "歌剧腔、把杀人说成「艺术」、自称吸血鬼"
+              "id": "hanging_victim_dies",
+              "event": "scene_enter",
+              "timing": "soon",
+              "match": {"subject": "被吊起的帮派成员"},
+              "once": true,
+              "steps": [
+                {
+                  "op": "mark",
+                  "kind": "flag",
+                  "id": "death:hanging_victim"
+                },
+                {
+                  "op": "record",
+                  "kind": "note",
+                  "text": "被吊起的帮派成员停止念诵，很快失血而死"
+                }
+              ],
+              "note": "原文只说明很快死亡，不换算成具体轮数或分钟",
+              "source": "playbook_opera.txt:96-97"
             }
           ],
-          "text": "大厅里，人皮缝成的地毯，剥了皮的尸体整齐地摆在腐烂的桌子上。天花板吊着一个帮派成员，血一滴一滴落在祭坛上。\n\n右侧的大楼梯通向下层。台阶底部是两扇白色大门，上面画着红色的五芒星。\n\n推开门：十排长椅，腐烂的遗骸，祭坛上钉着一个全身转换的赛博格。第一排长椅上挂着两根电缆——电缆下是两件黑袍。\n\n你走近时，那两件黑袍站了起来，快速旋转。是两座配备突击步枪的自动炮塔。它们无法离开位置，但会一直开火。",
+          "gates": [],
+          "exits": [
+            {
+              "to": "a3.chapel",
+              "label": "沿散落弹壳的楼梯下去，推开白色五芒星门"
+            }
+          ]
+        },
+        {
+          "id": "a3.chapel",
+          "name": "地下教堂与炮塔位",
+          "map": "church_nave",
+          "npcs": [],
+          "interactables": [
+            {
+              "id": "russwin_body",
+              "type": "object",
+              "label": "鲁思文勋爵的尸体",
+              "keywords": ["鲁思文", "尸体", "心脏", "首级"],
+              "visible_if": {"battle": "won"},
+              "actions": [
+                {
+                  "id": "stake_heart",
+                  "label": "把木桩钉进鲁思文的心脏",
+                  "when": {"item": "木桩"},
+                  "trigger": ["钉", "木桩", "心脏", "刺穿"],
+                  "steps": [
+                    {"op": "mark", "kind": "flag", "id": "done:staked"},
+                    {"op": "record", "kind": "note", "text": "木桩钉进了鲁思文的心脏（playbook_opera.txt:105）"}
+                  ]
+                },
+                {
+                  "id": "behead",
+                  "label": "斩下鲁思文的头",
+                  "trigger": ["斩首", "砍头", "斩下", "戏剧性"],
+                  "steps": [
+                    {"op": "mark", "kind": "flag", "id": "done:beheaded"},
+                    {"op": "record", "kind": "note", "text": "斩下了鲁思文的头（原文允许「同样有戏剧性的事」）"}
+                  ]
+                }
+              ]
+            }
+          ],
+          "text": "十排长椅上摆满了腐烂的遗骸。远处，一个全身转换的赛博格被螺栓固定在大型金属铬十字架上。\n\n左侧旧音响系统嗡嗡作响。第一排长椅前挂着两根粗电缆，电缆下坐着两个穿黑袍的人，一动不动，也没有体温。\n\n当你们走向祭坛时，那两个人影突然站起并快速旋转。黑袍下露出两座配备突击步枪的自动炮塔。",
           "clues": [
             {
               "id": "church_cables",
@@ -799,6 +1261,32 @@
                 "音响",
                 "网络"
               ]
+            }
+          ],
+          "triggers": [
+            {
+              "id": "altar_turrets",
+              "event": "zone_enter",
+              "match": {"zone": "approach_altar"},
+              "once": true,
+              "steps": [
+                {"op": "record", "kind": "note", "text": "走近祭坛，两座黑袍炮塔苏醒"},
+                {"op": "battle", "action": "enter"}
+              ],
+              "note": "两座伪装成黑袍人物的自动炮塔开始攻击",
+              "source": "playbook_opera.txt:100-102"
+            },
+            {
+              "id": "russwin_joins",
+              "event": "combat_event",
+              "match": {"all_dead": "自动炮塔"},
+              "once": true,
+              "steps": [
+                {"op": "record", "kind": "note", "text": "炮塔全灭，鲁思文勋爵登场"},
+                {"op": "battle", "action": "join", "actor": "鲁思文勋爵"}
+              ],
+              "note": "炮塔处理完，鲁思文立刻从挂毯后走出",
+              "source": "playbook_opera.txt:102"
             }
           ],
           "encounter": {
@@ -821,7 +1309,7 @@
                 "hostile_to": [
                   "pc"
                 ],
-                "script": {"join_when": {"all_dead": "自动炮塔"}}
+                "script": {"join": "manual"}
               }
             ],
             "on_win": "a3.ending",
@@ -865,28 +1353,7 @@
             },
             "note": "两座固定炮塔；先接入接线盒（DV8），再黑入炮塔控制节点（DV8）；控制失败会触发黑冰反扑（ATK 6 + 1d10 vs 你的交互界面），命中才烧 2D6。炮塔倒下后鲁思文立刻出场（原文 :102，同一场）"
           },
-          "actions": [
-            {
-              "id": "stake_heart",
-              "label": "把木桩钉进鲁思文的心脏",
-              "when": {"all": [{"battle": "won"}, {"item": "木桩"}]},
-              "trigger": ["钉", "木桩", "心脏", "刺穿"],
-              "steps": [
-                {"op": "mark", "kind": "flag", "id": "done:staked"},
-                {"op": "record", "kind": "note", "text": "木桩钉进了鲁思文的心脏（playbook_opera.txt:105）"}
-              ]
-            },
-            {
-              "id": "behead",
-              "label": "斩下鲁思文的头",
-              "when": {"battle": "won"},
-              "trigger": ["斩首", "砍头", "斩下", "戏剧性"],
-              "steps": [
-                {"op": "mark", "kind": "flag", "id": "done:beheaded"},
-                {"op": "record", "kind": "note", "text": "斩下了鲁思文的头（原文允许「同样有戏剧性的事」）"}
-              ]
-            }
-          ],
+          "actions": [],
           "gates": []
         },
         {
@@ -948,7 +1415,12 @@
     },
     "russwin": {
       "name": "鲁思文勋爵",
-      "voice": "歌剧腔、病态"
+      "voice": "歌剧腔、病态",
+      "secret": [
+        "他相信自己已经是真正的吸血鬼",
+        "他想用七名女性制造以芭芭拉·达尔为原型的终极吸血鬼新娘",
+        "他已经成为危险的赛博精神病"
+      ]
     }
   },
   "endings": {

@@ -114,6 +114,7 @@ class Eyes:
             "stats": dict(card.stats or {}),
             "skills": dict(card.skills or {}),
             "gear": [{"name": i.name, "kind": i.kind,
+                      "value_eb": int(getattr(i, "value_eb", 0) or 0),
                       "used": bool(getattr(i, "used", False))}
                      for i in (card.gear or []) if i.name],
             "cyber": [dict(c) for c in (card.cyber or []) if isinstance(c, dict)],
@@ -189,6 +190,7 @@ class Eyes:
                 "voice": str(data.get("voice") or ""),
                 "personality": str(data.get("personality") or ""),
                 "knows": list(data.get("knows") or []),
+                "secret": list(data.get("secret") or []),
                 "affiliations": list(data.get("affiliations") or []),
                 "topics": list(data.get("topics") or []),
                 "memory_enabled": not simple,
@@ -498,6 +500,51 @@ class Eyes:
             src="plot_marks / events",
         )
 
+    def secrets(self) -> dict:
+        """DM-only 静态秘密全表。"""
+        return _ok(
+            secrets=[
+                {"id": secret.id, "text": secret.text,
+                 "source": secret.source, "tags": list(secret.tags)}
+                for secret in self.story.secrets
+            ],
+            src="story.secrets",
+        )
+
+    def eye_packet(self) -> dict:
+        """把 DM 需要的全套只读事实拼成一次 LLM 输入。
+
+        与零散方法同一份数据，只是打成一个包：scene / exits / interactables /
+        clues / encounter / party / npcs / fight / map / board / events /
+        secrets。全部可 JSON 序列化，不夹带任何中文句子。
+        """
+        look = self.look()
+        fight = self.fight()
+        mapv = self.map()
+        party = self.party()
+        return _ok(
+            campaign=self.campaign().get("campaign"),
+            scene=look.get("scene"),
+            act=look.get("act"),
+            exits=look.get("exits", []),
+            interactables=look.get("interactables", []),
+            clues=look.get("clues", []),
+            encounter=look.get("encounter"),
+            party=party.get("members", []),
+            npcs=self.npc().get("npcs", []),
+            fight=fight.get("fight"),
+            map=mapv.get("map"),
+            board=self.save.board(),
+            events=[{"kind": e.get("kind"), "summary": e.get("summary"),
+                     "at": e.get("created_at")}
+                    for e in (self.save.events(limit=10) or [])],
+            secrets=[
+                {"id": s.id, "text": s.text, "source": s.source,
+                 "tags": list(s.tags)}
+                for s in self.story.secrets
+            ],
+        )
+
 
 # -- 现算派生值的小工具（不落库） -------------------------------------
 
@@ -554,6 +601,7 @@ def _clues_view(scene, found: set, actions: dict, ctx) -> list:
         out.append({
             "id": clue.id,
             "skill": clue.skill,
+            "skills": list(clue.skills or ()),
             "dv": clue.dv,
             "hint": "、".join(clue.keywords),
             "found": is_found,
@@ -599,7 +647,7 @@ def _interactables_view(story: Story, scene_id: str, ctx,
                     "id": topic.id,
                     "label": topic.label,
                     "keywords": list(topic.keywords),
-                    "check": dict(topic.check) if topic.check else None,
+                    "check": topic.check.to_dict() if topic.check else None,
                     "available": available,
                     "why": why,
                 })

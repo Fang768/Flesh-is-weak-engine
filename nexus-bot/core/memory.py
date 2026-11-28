@@ -258,11 +258,20 @@ def load_progress(conn: sqlite3.Connection, campaign_id: int,
 
 def save_progress(conn: sqlite3.Connection, campaign_id: int, scene: str,
                   prog: dict) -> None:
+    # battle_result 不在这里写：引擎单独用 UPDATE 记，INSERT OR REPLACE 会把它
+    # 重置成空。ON CONFLICT 只更新这里声明的列，保留 battle_result。
     conn.execute(
-        "INSERT OR REPLACE INTO scene_progress"
+        "INSERT INTO scene_progress"
         " (campaign_id, scene, clues_found, npcs_talked, gates_passed,"
         "  off_track, nudged, updated_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+        " ON CONFLICT(campaign_id, scene) DO UPDATE SET"
+        " clues_found=excluded.clues_found,"
+        " npcs_talked=excluded.npcs_talked,"
+        " gates_passed=excluded.gates_passed,"
+        " off_track=excluded.off_track,"
+        " nudged=excluded.nudged,"
+        " updated_at=excluded.updated_at",
         (
             int(campaign_id), str(scene or ""),
             json.dumps(prog.get("clues_found") or [], ensure_ascii=False),

@@ -105,11 +105,11 @@ STORY = {
              {"id": "bad_move", "label": "先付钱再换错场",
               "steps": [
                   {"op": "charge", "eb": 100},
-                  {"op": "move", "to": "s2"}]},
+                  {"op": "move", "to": "s1"}]},
              {"id": "bad_after_mark", "label": "先记线索再换错场",
               "steps": [
                   {"op": "mark", "kind": "clue", "id": "poster"},
-                  {"op": "move", "to": "s9"}]},
+                  {"op": "move", "to": "s1"}]},
          ]},
         {"id": "s2", "name": "大厅", "text": "蜡烛。", "ending": "e1"},
     ]}],
@@ -205,6 +205,16 @@ def test_grant_then_take(env):
     assert not save.card("u1").has_item("演出票")
     with pytest.raises(O.OpError):
         ops.take("u1", "演出票")                 # 没有就失败
+
+
+def test_contact_is_a_generic_atomic_without_preconditions(env):
+    conn, save, story, ops, ex = env
+    result = ops.contact(
+        "中介", via="电话", text="询问委托进度", actor="u1")
+    assert result.ok
+    got = save.events(5, kinds=("contact",))[0]
+    assert "电话" in got["summary"]
+    assert "中介" in got["summary"]
 
 
 # ---------- 原子：move 只认本场出口 + 条件 ----------
@@ -365,14 +375,17 @@ def test_legacy_exits_become_move_actions():
     assert [s.op for s in got.steps] == ["move"]
 
 
-def test_legacy_gate_becomes_roll_then_move():
+def test_office_door_check_actions_become_roll_then_move():
     story = S.compile_story("opera")
     actions = {a.id: a for a in story.actions_of("a2.office")}
-    gate = actions["gate:office_lock"]
-    assert [s.op for s in gate.steps] == ["roll", "move"]
-    assert gate.steps[0].args["skill"] == "撬锁"
-    assert gate.steps[0].args["dv"] == 9
-    assert gate.steps[1].when == "success"
+    lockpick = actions["pick_office_lock"]
+    force = actions["force_office_door"]
+    assert [s.op for s in lockpick.steps] == ["roll", "record", "move"]
+    assert lockpick.steps[0].args["skill"] == "撬锁"
+    assert lockpick.steps[0].args["dv"] == 9
+    assert lockpick.steps[-1].when == "success"
+    assert force.steps[0].args["skill"] == "运动"
+    assert force.steps[0].args["dv"] == 13
 
 
 def test_legacy_clue_becomes_roll_mark_reveal():
@@ -385,8 +398,8 @@ def test_legacy_clue_becomes_roll_mark_reveal():
 
 def test_legacy_encounter_becomes_battle_then_move():
     story = S.compile_story("opera")
-    actions = {a.id: a for a in story.actions_of("a3.church")}
-    fight = actions["battle:a3.church"]
+    actions = {a.id: a for a in story.actions_of("a3.chapel")}
+    fight = actions["battle:a3.chapel"]
     assert fight.steps[0].op == "battle"
     assert fight.steps[1].when == "battle_won"
 
@@ -403,14 +416,14 @@ def test_opera_ticket_flow_end_to_end():
     story = S.compile_story("opera")
     ex = A.Executor(story, save)
 
-    assert "go:a1.opera" not in [a.id for a in ex.catalog()]
+    assert "go:a1.opera_intro" not in [a.id for a in ex.catalog()]
 
     assert ex.perform("buy_ticket").ok
     assert save.card("u1").eb == 450
     assert save.scene() == "a1.students"          # 买票不换场
 
-    assert ex.perform("go:a1.opera").ok
-    assert save.scene() == "a1.opera"
+    assert ex.perform("go:a1.opera_intro").ok
+    assert save.scene() == "a1.opera_intro"
     assert not save.card("u1").has_item("演出票")
     conn.close()
 
@@ -431,6 +444,102 @@ def test_opera_student_topic_unlocks_office_and_records_progress():
 
     assert ex.perform("go:a2.office").ok
     assert save.scene() == "a2.office"
+    conn.close()
+
+
+def test_opera_noodles_contact_reveals_rayfield_and_master_exit():
+    conn = _conn()
+    _card(conn)
+    save = SV.Save(conn=conn, group_id="qq:1", campaign_id=1)
+    save.set_scene("a2.noodles")
+    story = S.compile_story("opera")
+    ex = A.Executor(story, save)
+
+    ids = [a.id for a in ex.catalog()]
+    assert "talk:rayfield:午夜邀请" not in ids
+    assert "go:a2.master" not in ids
+
+    assert ex.perform("order_noodles").ok
+    ids = [a.id for a in ex.catalog()]
+    assert "talk:rayfield:午夜邀请" in ids
+    assert "go:a2.master" not in ids
+
+    assert ex.perform("talk:rayfield:午夜邀请").ok
+    assert save.world().talked_about("rayfield", "午夜邀请")
+    assert "go:a2.master" in [a.id for a in ex.catalog()]
+    conn.close()
+
+
+def test_opera_noodles_student_topic_unlocks_office_branch():
+    conn = _conn()
+    _card(conn)
+    save = SV.Save(conn=conn, group_id="qq:1", campaign_id=1)
+    save.set_scene("a2.noodles")
+    story = S.compile_story("opera")
+    ex = A.Executor(story, save)
+
+    assert "go:a2.office" not in [a.id for a in ex.catalog()]
+    assert ex.perform("talk:student:论文").ok
+    assert "go:a2.office" in [a.id for a in ex.catalog()]
+    conn.close()
+
+
+def test_opera_master_stake_is_an_npc_topic():
+    conn = _conn()
+    _card(conn)
+    save = SV.Save(conn=conn, group_id="qq:1", campaign_id=1)
+    save.set_scene("a2.master")
+    story = S.compile_story("opera")
+    ex = A.Executor(story, save)
+
+    assert ex.perform("talk:master:木桩").ok
+    assert save.card("u1").has_item("木桩")
+    assert save.world().talked_about("master", "木桩")
+    conn.close()
+
+
+def test_office_door_action_moves_after_successful_check():
+    conn = _conn()
+    _card(conn, skills={"撬锁": 6, "运动": 5})
+    save = SV.Save(conn=conn, group_id="qq:1", campaign_id=1)
+    save.set_scene("a2.office")
+    story = S.compile_story("opera")
+    ex = A.Executor(story, save, roller=_Roller(10))
+
+    report = ex.perform("pick_office_lock")
+    assert report.ok, report.reason
+    assert save.scene() == "a2.office_in"
+    conn.close()
+
+
+def test_office_door_failed_check_does_not_move():
+    conn = _conn()
+    _card(conn, skills={"撬锁": 0, "运动": 0})
+    save = SV.Save(conn=conn, group_id="qq:1", campaign_id=1)
+    save.set_scene("a2.office")
+    story = S.compile_story("opera")
+    ex = A.Executor(story, save, roller=_Roller(1))
+
+    report = ex.perform("force_office_door")
+    assert report.ok, report.reason
+    assert save.scene() == "a2.office"
+    conn.close()
+
+
+def test_office_melee_action_uses_member_gear_tag():
+    conn = _conn()
+    _card(conn)
+    save = SV.Save(conn=conn, group_id="qq:1", campaign_id=1)
+    save.set_scene("a2.office")
+    story = S.compile_story("opera")
+    ops = O.Ops(story, save)
+    ex = A.Executor(story, save)
+
+    assert "break_office_door" not in [a.id for a in ex.catalog()]
+    ops.grant("u1", "中型近战武器")
+    assert "break_office_door" in [a.id for a in ex.catalog()]
+    assert ex.perform("break_office_door").ok
+    assert save.scene() == "a2.office_in"
     conn.close()
 
 
@@ -565,6 +674,94 @@ def test_interactable_visibility_gates_its_actions():
     conn.close()
 
 
+MULTI_CHECK_STORY = {
+    "id": "multi_check",
+    "acts": [{"id": "a1", "scenes": [
+        {
+            "id": "s1", "name": "办公室", "text": "",
+            "clues": [{
+                "id": "head",
+                "text": "人头属于肯尼思·达尔。",
+            }],
+            "interactables": [{
+                "id": "student", "type": "npc", "label": "学生",
+                "topics": [{
+                    "id": "鉴定",
+                    "check": {
+                        "skills": ["犯罪学", "图书馆检索", "街头智慧"],
+                        "dv": 13,
+                    },
+                    "reveals": [{"clue": "head"}],
+                }],
+            }],
+            "exits": ["s2"],
+        },
+        {"id": "s2", "name": "终点", "ending": "e"},
+    ]}],
+    "endings": {"e": "完"},
+}
+
+
+def _multi_check_env(value=10):
+    conn = _conn()
+    _card(conn, skills={"犯罪学": 0, "图书馆检索": 0, "街头智慧": 0})
+    save = SV.Save(conn=conn, group_id="qq:1", campaign_id=1)
+    save.set_scene("s1")
+    story = S.compile_dict(MULTI_CHECK_STORY)
+    ex = A.Executor(story, save, roller=_Roller(value))
+    return conn, save, story, ex
+
+
+def test_multi_skill_action_requires_explicit_choice():
+    conn, save, story, ex = _multi_check_env()
+    report = ex.perform("talk:student:鉴定")
+    assert not report.ok
+    assert "明确选择" in report.reason
+    assert "head" not in save.clues()
+    conn.close()
+
+
+def test_multi_skill_action_rejects_unlisted_skill():
+    conn, save, story, ex = _multi_check_env()
+    report = ex.perform("talk:student:鉴定", skill="运动")
+    assert not report.ok
+    assert "不能用" in report.reason
+    conn.close()
+
+
+@pytest.mark.parametrize("skill", ["犯罪学", "图书馆检索", "街头智慧"])
+def test_multi_skill_action_accepts_each_alternative(skill):
+    conn, save, story, ex = _multi_check_env()
+    report = ex.perform("talk:student:鉴定", skill=skill)
+    assert report.ok, report.reason
+    assert report.rolled[0].skill == skill
+    assert "head" in save.clues()
+    conn.close()
+
+
+def test_multi_skill_clue_compiles_into_selectable_roll():
+    conn = _conn()
+    _card(conn)
+    raw = json.loads(json.dumps(MULTI_CHECK_STORY, ensure_ascii=False))
+    raw["acts"][0]["scenes"][0]["interactables"] = []
+    raw["acts"][0]["scenes"][0]["clues"][0].update({
+        "skills": ["犯罪学", "图书馆检索", "街头智慧"],
+        "dv": 13,
+    })
+    save = SV.Save(conn=conn, group_id="qq:1", campaign_id=1)
+    save.set_scene("s1")
+    story = S.compile_dict(raw)
+    action = {a.id: a for a in story.actions_of("s1")}["clue:head"]
+    assert action.steps[0].args["skills"] == [
+        "犯罪学", "图书馆检索", "街头智慧"]
+    ex = A.Executor(story, save, roller=_Roller(10))
+    report = ex.perform("clue:head", skill="图书馆检索")
+    assert report.ok, report.reason
+    assert report.rolled[0].skill == "图书馆检索"
+    assert "head" in save.clues()
+    conn.close()
+
+
 HIDDEN_STORY = {
     "id": "hidden",
     "acts": [{"id": "a1", "goal": "g", "scenes": [
@@ -623,6 +820,46 @@ def test_hidden_route_cannot_be_moved_through_before_reveal():
 
     save.mark_flag("route:known")
     assert O.Ops(story, save).move("s2").ok
+    assert save.scene() == "s2"
+    conn.close()
+
+
+def test_hidden_action_cannot_be_called_directly_by_id():
+    conn, save, story, ex = _hidden_env()
+    report = ex.perform("go:s2")
+    assert not report.ok
+    assert "条件不满足" in report.reason
+    assert save.scene() == "s1"
+    conn.close()
+
+
+def test_object_action_can_move_without_a_scene_exit():
+    conn = _conn()
+    _card(conn)
+    raw = {
+        "id": "lever",
+        "acts": [{"id": "a1", "scenes": [
+            {
+                "id": "s1", "name": "机关室", "text": "",
+                "interactables": [{
+                    "id": "lever", "type": "object", "label": "拉杆",
+                    "actions": [{
+                        "id": "pull_lever",
+                        "steps": [{"op": "move", "to": "s2"}],
+                    }],
+                }],
+                "exits": [],
+            },
+            {"id": "s2", "name": "暗室", "ending": "e"},
+        ]}],
+        "endings": {"e": "完"},
+    }
+    save = SV.Save(conn=conn, group_id="qq:1", campaign_id=1)
+    save.set_scene("s1")
+    story = S.compile_dict(raw)
+    ex = A.Executor(story, save)
+    report = ex.perform("pull_lever")
+    assert report.ok, report.reason
     assert save.scene() == "s2"
     conn.close()
 

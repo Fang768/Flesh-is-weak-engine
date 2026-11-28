@@ -23,18 +23,24 @@ def opera():
 def test_a3_encounters_fixed(opera):
     data = story.load("opera")
     entry = data["scenes"]["a3.entry"]["encounter"]
-    assert entry["on_win"] == "a3.church"
+    assert entry["on_win"] == "a3.hall"
     assert entry["on_lose"] == "ending:opera_dead"
     assert [g.get("ref") for g in entry["groups"] if g.get("ref")] == [
         "opera_clown", "opera_monk"]
     assert any(str(g.get("count", "")).startswith("=pc-2") for g in entry["groups"])
 
-    # 炮塔与鲁思文是同一场：鲁思文带 join_when，炮塔全毁才入场
-    church = data["scenes"]["a3.church"]["encounter"]
+    # 炮塔与鲁思文是同一场：鲁思文改为触发器驱动，炮塔全毁才入场
+    church = data["scenes"]["a3.chapel"]["encounter"]
     assert church["groups"][0]["enemy"] == "自动炮塔"
     assert church["groups"][0]["count"] == 2
     assert church["groups"][1]["enemy"] == "鲁思文勋爵"
-    assert church["groups"][1]["script"]["join_when"] == {"all_dead": "自动炮塔"}
+    assert church["groups"][1]["script"] == {"join": "manual"}
+    triggers = data["scenes"]["a3.chapel"].get("triggers") or []
+    join_trigger = next(t for t in triggers if t.get("id") == "russwin_joins")
+    assert join_trigger["event"] == "combat_event"
+    assert join_trigger["match"] == {"all_dead": "自动炮塔"}
+    assert {"op": "battle", "action": "join", "actor": "鲁思文勋爵"} in \
+        join_trigger["steps"]
     assert church["on_win"] == "a3.ending"
     assert church["on_lose"] == "ending:opera_dead"
     assert "a3.boss" not in data["scenes"]
@@ -43,10 +49,10 @@ def test_a3_encounters_fixed(opera):
 
 def test_net_access_then_control_stops_turrets(opera):
     c, gate, camp = opera
-    gate.set_scene(camp.id, "a3.church")
+    gate.set_scene(camp.id, "a3.chapel")
     # 两波同场：炮塔 + 等炮塔全毁才入场的鲁思文（原文 :102）
     combat.start(
-        c, "g1", campaign_id=camp.id, scene="a3.church",
+        c, "g1", campaign_id=camp.id, scene="a3.chapel",
         enemies=[
             {"name": "自动炮塔", "count": 2, "faction": "turret"},
             {"name": "鲁思文勋爵", "count": 1, "faction": "russwin",
@@ -71,9 +77,9 @@ def test_net_access_then_control_stops_turrets(opera):
 
 def test_hack_ignores_other_text(opera):
     c, gate, camp = opera
-    gate.set_scene(camp.id, "a3.church")
+    gate.set_scene(camp.id, "a3.chapel")
     combat.start(
-        c, "g1", campaign_id=camp.id, scene="a3.church",
+        c, "g1", campaign_id=camp.id, scene="a3.chapel",
         enemies=(("自动炮塔", 1),), roller=dice.RandomRoller(),
     )
     assert combat.net_action(c, "g1", "u1", "我看看四周") is None

@@ -74,8 +74,8 @@ def _net_fixture(conn, with_interface: bool):
     if with_interface:
         card.setdefault("state", {})["cyber"] = ["交互接口"]
     roster.save(conn, "g1", "u1", card)
-    gate.set_scene(camp.id, "a3.church")
-    combat.start(conn, "g1", campaign_id=camp.id, scene="a3.church",
+    gate.set_scene(camp.id, "a3.chapel")
+    combat.start(conn, "g1", campaign_id=camp.id, scene="a3.chapel",
                  enemies=(("自动炮塔", 2),), roller=dice.RandomRoller())
     return camp
 

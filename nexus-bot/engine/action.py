@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from .check_spec import CheckSpecError, parse_check
 from .conditions import Condition, ConditionError, Context, parse_when
 from .ops import OpError, Ops, RollResult, StepResult
 from .save import Save
@@ -44,9 +45,8 @@ WHEN_BATTLE_LOST = "battle_lost"
 WHENS = (WHEN_ALWAYS, WHEN_SUCCESS, WHEN_FAIL, WHEN_FIRST,
          WHEN_BATTLE_WON, WHEN_BATTLE_LOST)
 KNOWN_OPS = {"roll", "charge", "grant", "take", "move", "mark", "reveal",
-             "record", "battle"}
+             "record", "contact", "battle"}
 REQUIRED_ARGS = {
-    "roll": ("skill", "dv"),
     "charge": ("eb", "hp", "sp"),       # 至少一项，下面单独判断
     "grant": ("item",),
     "take": ("item",),
@@ -54,6 +54,7 @@ REQUIRED_ARGS = {
     "mark": ("kind", "id"),
     "reveal": ("ref",),
     "record": ("kind", "text"),
+    "contact": ("target",),
     "battle": ("action",),
 }
 
@@ -123,8 +124,15 @@ def parse_step(spec: dict) -> Step:
         raise ActionError("step 缺少 op：" + repr(spec))
     if op not in KNOWN_OPS:
         raise ActionError("不认识的 step op：" + op)
-    required = REQUIRED_ARGS[op]
-    if op == "charge":
+    if op == "roll":
+        try:
+            parse_check(spec, where="roll")
+        except CheckSpecError as exc:
+            raise ActionError(str(exc)) from exc
+    required = REQUIRED_ARGS.get(op, ())
+    if op == "roll":
+        pass
+    elif op == "charge":
         if not any(spec.get(k) is not None for k in required):
             raise ActionError("charge 至少要写 eb / hp / sp 中一项")
     else:
@@ -210,14 +218,16 @@ class Executor:
 
     # -- 执行 ----------------------------------------------------------
 
-    def perform(self, action_id: str, *, owner_qq: str = "") -> Report:
-        """跑一个复杂动作。事务内：任何一步失败全部回滚。"""
-        action = self.find(str(action_id or "").strip())
-        if action is None:
-            return Report(action=str(action_id), ok=False,
-                          reason="本场没有这个动作")
+    def execute(self, action: Action, *, owner_qq: str = "",
+                skill: str = "", require_cards: bool = True) -> Report:
+        """跑一个具体 Action。事务内：任何一步失败全部回滚。
+
+        与 perform 的区别：这里不查目录，接受调用方已经拿到的 Action。
+        触发器把步骤包成临时 Action 后也走这里，并传 require_cards=False：
+        换场/记录/标记/战斗这类步骤不需要玩家作为主体。
+        """
         cards = self.save.cards()
-        if not cards:
+        if require_cards and not cards:
             return Report(action=action.id, ok=False, reason="没有角色卡")
         actors = [c.owner_qq for c in cards]
         runner = str(owner_qq or "").strip()
@@ -231,15 +241,25 @@ class Executor:
         # 换场条件按这个快照判——否则「进场」这种
         # 「先交票、再换场」的动作会自己把条件弄失效。
         self._ctx = Context(world=self.save.world())
+        if action.when is not None and not action.when.matches(self._ctx):
+            return Report(
+                action=action.id, ok=False,
+                reason="当前条件不满足：" + action.when.describe(),
+            )
         try:
             with self.ops.atomically():
                 for step in action.steps:
                     if not self._should_run(step, last_roll, first_done):
                         continue
-                    targets = (actors[:1] if step.when == WHEN_FIRST
-                               else actors)
+                    one_shot = step.when == WHEN_FIRST or step.op in (
+                        "move", "battle", "reveal", "record", "contact")
+                    if actors:
+                        targets = actors[:1] if one_shot else actors
+                    else:
+                        targets = [""]
                     for owner in targets:
-                        result = self._run_step(step, owner, report)
+                        result = self._run_step(
+                            step, owner, report, action, chosen_skill=skill)
                         if step.op == "roll" and result is not None:
                             last_roll = result
                     if step.when == WHEN_FIRST:
@@ -247,6 +267,15 @@ class Executor:
         except OpError as exc:
             return Report(action=action.id, ok=False, reason=str(exc))
         return report
+
+    def perform(self, action_id: str, *, owner_qq: str = "",
+                skill: str = "") -> Report:
+        """按 id 跑一个本场复杂动作。先查目录再执行。"""
+        action = self.find(str(action_id or "").strip())
+        if action is None:
+            return Report(action=str(action_id), ok=False,
+                          reason="本场没有这个动作")
+        return self.execute(action, owner_qq=owner_qq, skill=skill)
 
     def _should_run(self, step: Step, last_roll, first_done: bool) -> bool:
         if step.when == WHEN_ALWAYS:
@@ -263,13 +292,35 @@ class Executor:
             return self.save.battle_result() == "lost"
         return False
 
-    def _run_step(self, step: Step, owner: str, report: Report):
+    def _run_step(self, step: Step, owner: str, report: Report,
+                  action: Action | None = None, chosen_skill: str = ""):
         op = step.op
         args = dict(step.args)
         if op == "roll":
             # 有 gate 的 Action 只有 roll，换场由 play() 按结果补
             card = self.save.card(owner)
-            result = self.ops.roll(str(args.get("skill") or ""),
+            skills = [
+                str(x).strip() for x in (args.get("skills") or ())
+                if str(x).strip()
+            ]
+            if not skills and args.get("skill"):
+                skills = [str(args["skill"]).strip()]
+            requested = str(chosen_skill or "").strip()
+            if requested:
+                if skills and requested not in skills:
+                    raise OpError(
+                        "这个检定不能用「" + requested + "」，可选："
+                        + "、".join(skills), code="bad_skill")
+                selected = requested
+            elif len(skills) == 1:
+                selected = skills[0]
+            elif skills:
+                raise OpError(
+                    "这个检定需要在 " + "、".join(skills)
+                    + " 中明确选择一个技能", code="need_skill")
+            else:
+                raise OpError("检定没有技能", code="bad_skill")
+            result = self.ops.roll(selected,
                                    int(args.get("dv") or 0), card=card)
             report.rolled.append(result)
             report.steps.append(StepResult(
@@ -286,12 +337,14 @@ class Executor:
             # 用掉之后仍在身上，和商店买的 gear 区分开。
             result = self.ops.grant(owner, str(args.get("item") or ""),
                                     kind=str(args.get("kind") or "quest"),
-                                    source=str(args.get("source") or "story"))
+                                    source=str(args.get("source") or "story"),
+                                    value_eb=int(args.get("value_eb") or 0))
         elif op == "take":
             result = self.ops.take(owner, str(args.get("item") or ""))
         elif op == "move":
             result = self.ops.move(str(args.get("to") or ""),
-                                   ctx=getattr(self, "_ctx", None))
+                                   ctx=getattr(self, "_ctx", None),
+                                   action=action)
             report.moved_to = str(result.data.get("to") or "")
         elif op == "mark":
             result = self.ops.mark(str(args.get("kind") or ""),
@@ -303,9 +356,17 @@ class Executor:
         elif op == "record":
             result = self.ops.record(str(args.get("kind") or "note"),
                                      str(args.get("text") or ""))
+        elif op == "contact":
+            result = self.ops.contact(
+                str(args.get("target") or ""),
+                via=str(args.get("via") or ""),
+                text=str(args.get("text") or ""),
+                actor=owner,
+            )
         elif op == "battle":
             result = self.ops.battle(str(args.get("action") or "enter"),
-                                     result=str(args.get("result") or ""))
+                                     result=str(args.get("result") or ""),
+                                     actor=str(args.get("actor") or ""))
         else:
             raise OpError("不认识的步骤：" + op, code="bad_op")
         report.steps.append(result)
@@ -371,9 +432,7 @@ def _topic_action(it, topic) -> Action:
     steps: list = []
     has_check = bool(topic.check)
     if has_check:
-        steps.append({"op": "roll",
-                      "skill": str(topic.check.get("skill") or ""),
-                      "dv": int(topic.check.get("dv") or 0)})
+        steps.append({"op": "roll", **topic.check.roll_args()})
     cond = "success" if has_check else "always"
     for r in topic.reveals:
         if not isinstance(r, dict):
@@ -488,7 +547,9 @@ def _from_gates(story, scene) -> list:
         if not skills:
             continue
         dv = int(gate.get("dv") or 0)
-        steps = [{"op": "roll", "skill": skills[0], "dv": dv}]
+        roll_args = ({"skill": skills[0]} if len(skills) == 1
+                     else {"skills": skills})
+        steps = [{"op": "roll", **roll_args, "dv": dv}]
         nxt = str(gate.get("next") or "").strip()
         fail = str(gate.get("fail") or "").strip()
         if nxt and nxt != scene.id:
@@ -515,16 +576,22 @@ def _from_clues(story, scene, *, skip=()) -> list:
         if clue.id in skip:
             continue
         steps = []
-        if clue.skill:
-            steps.append({"op": "roll", "skill": clue.skill,
+        skills = list(clue.skills or ())
+        if clue.skill and clue.skill not in skills:
+            skills.insert(0, clue.skill)
+        has_check = bool(skills)
+        if has_check:
+            roll_args = {"skill": skills[0]} if len(skills) == 1 \
+                else {"skills": skills}
+            steps.append({"op": "roll", **roll_args,
                           "dv": clue.dv or 10})
         steps.append({"op": "mark", "kind": "clue", "id": clue.id,
-                      "when": "success" if clue.skill else "always"})
+                      "when": "success" if has_check else "always"})
         steps.append({"op": "reveal", "ref": "clue:" + clue.id,
-                      "when": "success" if clue.skill else "always"})
+                      "when": "success" if has_check else "always"})
         action = Action(
             id="clue:" + clue.id,
-            label="调查：" + (clue.skill or clue.id),
+            label="调查：" + (" / ".join(skills) if skills else clue.id),
             steps=tuple(parse_step(s) for s in steps),
             when=clue.when,
             kind="clue",

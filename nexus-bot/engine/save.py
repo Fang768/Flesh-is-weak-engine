@@ -50,16 +50,21 @@ class Item:
     source: str = ""
     #: quest 道具「已经用过了」但没消耗掉（例如木桩钉过心脏）
     used: bool = False
+    #: 物品的静态价值（EB）；0 表示原文没有标价或未估值
+    value_eb: int = 0
 
     def to_json(self):
         """落库形状：普通装备仍是裸字符串，保持旧数据兼容。"""
-        if self.kind == "gear" and not self.source and not self.used:
+        if (self.kind == "gear" and not self.source and not self.used
+                and not self.value_eb):
             return self.name
         out = {"name": self.name, "kind": self.kind}
         if self.source:
             out["source"] = self.source
         if self.used:
             out["used"] = True
+        if self.value_eb:
+            out["value_eb"] = int(self.value_eb)
         return out
 
 
@@ -74,6 +79,7 @@ def as_item(raw) -> Item:
             kind=str(raw.get("kind") or "gear"),
             source=str(raw.get("source") or ""),
             used=bool(raw.get("used")),
+            value_eb=int(raw.get("value_eb") or 0),
         )
     return Item(name=str(raw or "").strip())
 
@@ -208,15 +214,26 @@ class Save:
     def world(self) -> World:
         """只读快照。每次调用重查——不存在脏读,也不用管失效。"""
         items: set = set()
-        for card in self.cards():
+        actors: list = []
+        cards = self.cards()
+        for card in cards:
             items.update(card.item_names())
+            actors.append(_actor_snapshot(card))
+        flags = set(self.flags())
+        environment = {
+            flag.split(":", 1)[1]
+            for flag in flags
+            if flag.startswith("env:") and len(flag) > 4
+        }
         return World(
             clues=set(self.clues()),
             talked=self.talked(),
-            flags=set(self.flags()),
+            flags=flags,
             battle=self.battle_result(),
             visited=set(self.visited()),
             items=items,
+            actors=tuple(actors),
+            environment=environment,
         )
 
     def clues(self) -> list:
@@ -339,6 +356,78 @@ class Save:
         )
         self._commit()
 
+    # -- 触发器历史与待触发队列 --------------------------------------
+
+    def trigger_fired(self, trigger_id: str) -> bool:
+        """该触发器（once=true）在本局是否已经执行过。"""
+        row = self.conn.execute(
+            "SELECT 1 FROM trigger_history WHERE campaign_id = ? AND trigger_id = ?",
+            (int(self.campaign_id), str(trigger_id or "")),
+        ).fetchone()
+        return row is not None
+
+    def mark_trigger_fired(self, trigger_id: str, scene: str = "",
+                           timing: str = "") -> None:
+        """记录 once 触发器已执行。幂等。"""
+        tid = str(trigger_id or "").strip()
+        if not tid:
+            return
+        self.conn.execute(
+            "INSERT OR IGNORE INTO trigger_history"
+            " (campaign_id, trigger_id, scene, timing, fired_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (int(self.campaign_id), tid, str(scene or ""),
+             str(timing or ""), _now()),
+        )
+        self._commit()
+
+    def mark_trigger_pending(self, trigger_id: str, scene: str = "",
+                             timing: str = "") -> None:
+        """把 soon / scene_end 触发器排进待触发队列。幂等。"""
+        tid = str(trigger_id or "").strip()
+        if not tid:
+            return
+        self.conn.execute(
+            "INSERT OR IGNORE INTO pending_triggers"
+            " (campaign_id, trigger_id, scene, timing, created_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (int(self.campaign_id), tid, str(scene or ""),
+             str(timing or ""), _now()),
+        )
+        self._commit()
+
+    def pending_triggers(self, scene: str = "") -> list:
+        """待触发的触发器。scene 非空时只取该场景。"""
+        if scene:
+            rows = self.conn.execute(
+                "SELECT trigger_id, scene, timing FROM pending_triggers"
+                " WHERE campaign_id = ? AND scene = ? ORDER BY created_at, trigger_id",
+                (int(self.campaign_id), str(scene)),
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                "SELECT trigger_id, scene, timing FROM pending_triggers"
+                " WHERE campaign_id = ? ORDER BY created_at, trigger_id",
+                (int(self.campaign_id),),
+            ).fetchall()
+        return [
+            {"trigger_id": str(r["trigger_id"]),
+             "scene": str(r["scene"] or ""),
+             "timing": str(r["timing"] or "")}
+            for r in rows
+        ]
+
+    def clear_pending_trigger(self, trigger_id: str) -> None:
+        """从待触发队列移除一个触发器。"""
+        tid = str(trigger_id or "").strip()
+        if not tid:
+            return
+        self.conn.execute(
+            "DELETE FROM pending_triggers WHERE campaign_id = ? AND trigger_id = ?",
+            (int(self.campaign_id), tid),
+        )
+        self._commit()
+
     # -- 场景进度（内部的读写基础设施） --------------------------------
 
     def _progress(self, scene: str) -> dict:
@@ -400,6 +489,10 @@ class Save:
             max_hp = int(state.get("max_hp") or 0) or _derived_hp(stats)
             stored_hp = state.get("hp")
             hp = int(max_hp if stored_hp is None else stored_hp)
+            stored_sp = state.get("sp")
+            worn = state.get("armor")
+            worn_sp = int(worn.get("sp") or 0) if isinstance(worn, dict) else 0
+            sp = int(stored_sp) if stored_sp is not None else worn_sp
             out.append(
                 CardView(
                     owner_qq=str(row["owner_qq"]),
@@ -408,7 +501,7 @@ class Save:
                     kind="red",
                     hp=max(0, hp),
                     max_hp=max(0, max_hp),
-                    sp=int(state.get("sp") or 0),
+                    sp=sp,
                     eb=int(state.get("eb") or 0),
                     stats=stats,
                     skills=_load_json(row["skills"], {}),
@@ -554,6 +647,124 @@ def _derived_hp(stats: dict) -> int:
     except (TypeError, ValueError):
         return 0
     return 10 + 5 * (-(-(body + will) // 2))
+
+
+def _actor_snapshot(card: CardView) -> dict:
+    """把角色卡压成条件层可读的运行时快照。"""
+    payload = {
+        "stats": dict(card.stats or {}),
+        "skills": dict(card.skills or {}),
+        "cyber": list(card.cyber or []),
+        "state": dict(card.state or {}),
+    }
+    gear_tags = _gear_tags(card, payload)
+    cyberware = _cyberware_names(payload)
+    cyberware_tags = _cyberware_tags(cyberware)
+    states = _actor_states(card)
+    return {
+        "owner_qq": card.owner_qq,
+        "name": card.name,
+        "role": card.template,
+        "stats": dict(card.stats or {}),
+        "skills": dict(card.skills or {}),
+        "gear_tags": gear_tags,
+        "cyberware": cyberware,
+        "cyberware_tags": cyberware_tags,
+        "states": states,
+    }
+
+
+def _gear_tags(card: CardView, payload: dict) -> set:
+    """从武器目录与义体武器推导通用装备标签。"""
+    tags: set = set()
+    try:
+        from cyberpunk import weapon_catalog
+
+        for item in card.gear or ():
+            weapon = weapon_catalog.find(item.name)
+            if weapon:
+                tags.update(_weapon_tags(weapon))
+            if item.kind:
+                tags.add("kind:" + str(item.kind))
+    except Exception:  # noqa: BLE001  规则目录缺失不能拖垮存档快照
+        pass
+    try:
+        from cyberpunk import cyber_weapon
+
+        for name in cyber_weapon.weapons_on(payload):
+            rule = cyber_weapon.item_rule(name)
+            skill = str(rule.get("skill") or "")
+            tags.add("武器")
+            tags.add("近战武器" if skill == "近战武器" else "远程武器")
+            if skill:
+                tags.add(skill)
+    except Exception:  # noqa: BLE001
+        pass
+    return tags
+
+
+def _weapon_tags(weapon: dict) -> set:
+    tags = {"武器"}
+    category = str(weapon.get("category") or "")
+    skill = str(weapon.get("skill") or "")
+    if category:
+        tags.add(category)
+    if skill:
+        tags.add(skill)
+    tags.add("近战武器" if weapon.get("melee_class") else "远程武器")
+    hands = int(weapon.get("hands") or 0)
+    if hands == 1:
+        tags.add("单手")
+    elif hands == 2:
+        tags.add("双手")
+    return tags
+
+
+def _cyberware_names(payload: dict) -> set:
+    try:
+        from cyberpunk import cyber_bonus
+
+        return set(cyber_bonus.installed_names(payload))
+    except Exception:  # noqa: BLE001
+        out = set()
+        for raw in payload.get("cyber") or ():
+            if isinstance(raw, str):
+                out.add(raw)
+            elif isinstance(raw, dict) and raw.get("name"):
+                out.add(str(raw["name"]))
+        return out
+
+
+def _cyberware_tags(names: set) -> set:
+    tags: set = set()
+    try:
+        from cyberpunk import cyber
+
+        for name in names:
+            entry = cyber.get(name)
+            section = str((entry or {}).get("section") or "")
+            if section:
+                tags.add(section)
+    except Exception:  # noqa: BLE001
+        pass
+    return tags
+
+
+def _actor_states(card: CardView) -> set:
+    states = {"alive"}
+    hp = int(card.hp or 0)
+    max_hp = int(card.max_hp or 0)
+    if hp <= 0:
+        states.discard("alive")
+        states.add("down")
+        states.add("critical")
+        return states
+    wound = max(1, -(-max_hp // 2))
+    if hp < wound:
+        states.add("wounded")
+    if max_hp and hp >= max_hp:
+        states.add("healthy")
+    return states
 
 
 def open_save(conn: sqlite3.Connection, group_id: str) -> Save | None:

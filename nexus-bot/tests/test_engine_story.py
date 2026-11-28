@@ -15,6 +15,7 @@ import inspect
 import pytest
 
 from engine import conditions as C
+from engine import check_spec as CS
 from engine import story as S
 
 
@@ -35,6 +36,38 @@ def test_parse_when_simple_forms():
     assert C.parse_when({"talked": "student"}) == C.Talked("student")
     assert C.parse_when({"talked": {"npc": "student", "topic": "论文"}}) == \
         C.Talked("student", "论文")
+
+
+def test_parse_member_and_environment_conditions():
+    got = C.parse_when({"member": {
+        "gear_tag": "近战武器",
+        "cyberware": "水平阻尼降噪",
+        "role": "独狼",
+        "state": "wounded",
+        "stat": {"code": "COOL", "op": ">=", "value": 7},
+    }})
+    assert isinstance(got, C.Member)
+    assert got.mode == "any"
+    assert C.parse_when({"environment": "黑暗"}) == C.Environment("黑暗")
+
+
+def test_check_spec_normalizes_single_and_multi_skill():
+    one = CS.parse_check({"skill": "运动", "dv": 13})
+    assert one.skills == ("运动",) and one.skill == "运动"
+    many = CS.parse_check({
+        "skills": ["犯罪学", "图书馆检索", "街头智慧"],
+        "dv": 13,
+    })
+    assert many.skills == ("犯罪学", "图书馆检索", "街头智慧")
+    assert many.to_dict()["skill"] == "犯罪学"
+    with pytest.raises(CS.CheckSpecError):
+        CS.parse_check({"skills": [], "dv": 13})
+    with pytest.raises(CS.CheckSpecError):
+        CS.parse_check({
+            "skill": "运动",
+            "skills": ["犯罪学", "街头智慧"],
+            "dv": 13,
+        })
 
 
 def test_parse_when_combinators():
@@ -61,7 +94,8 @@ def test_parse_when_rejects_unknown():
 
 def _ctx(**kw):
     world = C.World(**{k: v for k, v in kw.items() if k in
-                       ("clues", "talked", "flags", "battle", "visited")})
+                       ("clues", "talked", "flags", "battle", "visited",
+                        "actors", "environment")})
     return C.Context(world=world, skill=kw.get("skill", ""),
                      text=kw.get("text", ""))
 
@@ -83,6 +117,39 @@ def test_clue_flag_battle_read_world():
     assert C.Flag("won_game").matches(_ctx(flags={"won_game"}))
     assert C.Battle("won").matches(_ctx(battle="won"))
     assert not C.Battle("won").matches(_ctx(battle=""))
+
+
+def test_member_condition_matches_any_or_all_actor():
+    actors = (
+        {"role": "独狼", "stats": {"COOL": 8}, "states": {"alive"},
+         "gear_tags": {"近战武器"}, "cyberware": set(),
+         "cyberware_tags": set()},
+        {"role": "网行者", "stats": {"COOL": 5}, "states": {"wounded"},
+         "gear_tags": {"远程武器"}, "cyberware": {"交互接口"},
+         "cyberware_tags": {"神经链路"}},
+    )
+    ctx = _ctx(actors=actors)
+    assert C.Member((("gear_tag", "近战武器"),)).matches(ctx)
+    assert C.Member((("cyberware", "交互接口"),)).matches(ctx)
+    assert C.Member((("cyberware", "*"),)).matches(ctx)
+    assert C.Member((("gear_tag", "*"),)).matches(ctx)
+    assert C.Member((("role", "网行者"),
+                     ("state", "wounded"))).matches(ctx)
+    assert not C.Member((("role", "网行者"),
+                        ("state", "wounded")), mode="all").matches(ctx)
+    assert C.Member((("stat", "COOL", ">=", 8),)).matches(ctx)
+
+
+def test_environment_condition_reads_world_tags():
+    assert C.Environment("黑暗").matches(_ctx(environment={"黑暗"}))
+    assert not C.Environment("下雨").matches(_ctx(environment={"黑暗"}))
+
+
+def test_invalid_member_condition_is_rejected():
+    with pytest.raises(C.ConditionError):
+        C.parse_when({"member": {"spaceship": True}})
+    with pytest.raises(C.ConditionError):
+        C.parse_when({"member": {"stat": {"code": "COOL"}}})
 
 
 def test_talked_with_and_without_topic():
@@ -116,56 +183,69 @@ def test_opera_compiles():
     story = S.compile_story("opera")
     assert story.id == "opera"
     assert story.first_scene() == "a1.hook"
-    # 炮塔与鲁思文是同一场战斗（原文 :102），所以 a3.boss 已并入 a3.church
-    assert len(story.scenes) == 10
+    # 大厅与地下教堂拆开；炮塔与鲁思文仍在同一场地下教堂战斗
+    assert len(story.scenes) == 13
     assert [a.id for a in story.acts] == ["act1", "act2", "act3"]
 
 
 def test_opera_graph_matches_the_hand_computed_line():
     """整条剧情线：这一条是本次重构的验收标准。
 
-    a1.hook -> a1.students -> a1.opera -> a2.noodles -> a2.master
-            -> a3.entry -> a3.church -> a3.ending
+    a1.hook -> a1.students -> a1.opera_intro -> a1.opera
+                                  -> a1.aftermath -> a2.noodles
+                                              ↘ ending:opera_dead
+            -> a2.master
+            -> a3.entry -> a3.hall -> a3.chapel -> a3.ending
                         ↘ a2.office -> a2.office_in ↘
 
-    注意 a3.church 一场打完直接进结局——鲁思文是这一场的第二波
+    注意 a3.chapel 一场打完直接进结局——鲁思文是这一场的第二波
     （join_when: all_dead 炮塔），不是另一个房间。
     """
     story = S.compile_story("opera")
     graph = story.graph()
     assert graph["a1.hook"] == ["a1.students"]
-    assert set(graph["a1.students"]) == {"a1.opera", "a2.office"}
-    assert "a2.noodles" in graph["a1.opera"]
+    assert set(graph["a1.students"]) == {"a1.opera_intro", "a2.office"}
+    assert graph["a1.opera_intro"] == ["a1.opera"]
+    assert "a1.aftermath" in graph["a1.opera"]
+    assert graph["a1.aftermath"] == ["a2.noodles"]
     # 拉面车也能去办公室（原文 :69/:71「如果对此进行跟进」）
     assert set(graph["a2.noodles"]) == {"a2.master", "a2.office"}
-    assert set(graph["a2.office"]) == {"a2.master", "a2.office_in", "a2.office"}
+    assert set(graph["a2.office"]) == {"a2.master", "a2.office_in"}
     assert graph["a2.office_in"] == ["a2.master"]
     assert graph["a2.master"] == ["a3.entry"]
-    assert "a3.church" in graph["a3.entry"]
-    assert "a3.ending" in graph["a3.church"]
+    assert "a3.hall" in graph["a3.entry"]
+    assert graph["a3.hall"] == ["a3.chapel"]
+    assert "a3.ending" in graph["a3.chapel"]
     assert "a3.boss" not in graph
 
 
 def test_battle_edges_carry_their_result_condition():
     """战斗退出条件归剧情层：不是「打赢了就一定推进」，而是带 battle:won 的边。"""
     story = S.compile_story("opera")
-    edges = {e.to: e for e in story.outgoing("a3.church") if e.kind != "ending"}
+    edges = {e.to: e for e in story.outgoing("a3.chapel") if e.kind != "ending"}
     assert "a3.ending" in edges
     assert edges["a3.ending"].when == C.Battle("won")
-    lose = [e for e in story.outgoing("a3.church") if e.kind == "ending"]
+    lose = [e for e in story.outgoing("a3.chapel") if e.kind == "ending"]
     assert lose and lose[0].to == "opera_dead"
     assert lose[0].when == C.Battle("lost")
 
 
-def test_gate_edges_carry_skill_and_check():
-    """技能闸门带 check；失败落点也在边上。"""
+def test_office_door_has_three_data_driven_actions():
+    """办公室门不再依赖单个 gate，而是 object 的三个 Action。"""
     story = S.compile_story("opera")
-    gates = [e for e in story.outgoing("a2.office") if e.kind == "gate"]
-    assert {g.to for g in gates} == {"a2.office_in", "a2.office"}
-    success = next(g for g in gates if g.to == "a2.office_in")
-    assert success.check["skill"] == "撬锁"
-    assert success.check["dv"] == 9
-    assert success.when == C.Skill("撬锁")
+    door = story.scene("a2.office").interactable("office_door")
+    assert door.type == "object"
+    actions = {a["id"]: a for a in door.actions}
+    assert set(actions) == {
+        "pick_office_lock", "force_office_door", "break_office_door",
+    }
+    assert actions["pick_office_lock"]["steps"][0] == {
+        "op": "roll", "skill": "撬锁", "dv": 9,
+    }
+    assert actions["force_office_door"]["steps"][0]["dv"] == 13
+    assert actions["break_office_door"]["when"] == {
+        "member": {"gear_tag": "近战武器"},
+    }
 
 
 def test_demo_gates_become_edges_with_multiple_skills():
@@ -187,8 +267,11 @@ def test_goal_is_available_for_the_dm():
 def test_npcs_are_visible_with_inline_override():
     story = S.compile_story("opera")
     students = story.scene("a1.students")
-    assert students.npc_keys() == ["student"]
-    assert story.npc("student", "a1.students")["name"] == "学生"
+    assert students.npc_keys() == [
+        "student", "student_skeptic", "student_fashion",
+        "student_night", "student_vamp", "student_muscle",
+    ]
+    assert story.npc("student", "a1.students")["name"] == "抱着论文夹的学生"
     # 顶层定义也能取到
     assert story.npc("rayfield")["name"] == "雷菲尔德"
 
@@ -209,12 +292,14 @@ def test_opera_students_use_the_three_layer_shape():
     assert scene.interactable("student").type == "npc"
     assert scene.interactable("student").memory is None
     assert scene.interactable("poster").type == "object"
-    assert [t.id for t in scene.interactable("student").topics] == [
-        "论文", "吸血鬼", "演出",
-    ]
+    assert [t.id for t in scene.interactable("student").topics] == ["论文"]
+    assert [t.id for t in scene.interactable("student_vamp").topics] == [
+        "吸血鬼"]
+    assert [t.id for t in scene.interactable("student_fashion").topics] == [
+        "演出"]
     assert scene.interactable("poster").actions[0]["id"] == "buy_ticket"
     opera_exit = next(e for e in story.outgoing(scene.id)
-                      if e.to == "a1.opera")
+                      if e.to == "a1.opera_intro")
     assert [s["op"] for s in opera_exit.steps] == ["take"]
 
 
@@ -226,8 +311,95 @@ def test_opera_office_objects_share_one_type():
     assert {it.type for it in by_id.values()} == {"object"}
     assert {a["id"] for a in by_id["fridge"].actions} >= {
         "search_fridge", "open_fridge_muscle", "open_fridge_lockpick",
-        "loot_fridge",
+        "break_fridge", "loot_fridge",
     }
+
+
+def test_opera_aftermath_is_a_separate_scene():
+    story = S.compile_story("opera")
+    aftermath = story.scene("a1.aftermath")
+    assert aftermath.interactable("master").type == "npc"
+    assert [e.to for e in story.exits("a1.aftermath")] == ["a2.noodles"]
+    win = next(e for e in story.outgoing("a1.opera") if e.when == C.Battle("won"))
+    assert win.to == "a1.aftermath"
+
+
+def test_opera_story_secrets_compile_as_dm_only_data():
+    story = S.compile_story("opera")
+    by_id = {secret.id: secret for secret in story.secrets}
+    assert "master_plan" in by_id
+    assert "russwin_goal" in by_id
+    assert "barbara_husband" in by_id
+    assert by_id["master_plan"].source.startswith("playbook_opera.txt:")
+
+
+def test_story_triggers_are_static_data_not_executor_methods():
+    story = S.compile_story("opera")
+    opera = story.triggers_for("a1.opera_intro", "scene_beat")
+    assert len(opera) == 1
+    assert opera[0].id == "opera_gunshots"
+    assert opera[0].match == {"beat": "演出被枪声打断"}
+    assert [step["op"] for step in opera[0].steps] == [
+        "record", "move", "battle"]
+    assert opera[0].timing == "immediate"
+
+    altar = story.triggers_for("a3.chapel", "zone_enter")
+    assert altar[0].id == "altar_turrets"
+    assert altar[0].match == {"zone": "approach_altar"}
+    assert altar[0].once is True
+
+    victim = story.triggers_for("a3.hall", "scene_enter")
+    assert victim[0].id == "hanging_victim_dies"
+    assert victim[0].timing == "soon"
+    assert victim[0].match == {"subject": "被吊起的帮派成员"}
+
+
+def test_invalid_trigger_is_rejected_at_compile_time():
+    raw = _base()
+    raw["acts"][0]["scenes"][0]["triggers"] = [{
+        "id": "bad",
+        "event": "teleport",
+        "steps": [{"op": "record", "kind": "note", "text": "x"}],
+    }]
+    with pytest.raises(S.StoryError) as exc:
+        S.compile_dict(raw)
+    assert "trigger.event" in str(exc.value)
+
+
+def test_invalid_trigger_timing_is_rejected():
+    raw = _base()
+    raw["acts"][0]["scenes"][0]["triggers"] = [{
+        "id": "bad_time",
+        "event": "scene_enter",
+        "timing": "three_seconds",
+        "steps": [{"op": "record", "kind": "note", "text": "x"}],
+    }]
+    with pytest.raises(S.StoryError) as exc:
+        S.compile_dict(raw)
+    assert "trigger.timing" in str(exc.value)
+
+
+def test_opera_noodles_uses_interactables_and_hides_rayfield_until_contact():
+    story = S.compile_story("opera")
+    scene = story.scene("a2.noodles")
+    assert scene.npcs == ()
+    by_id = {it.id: it for it in scene.interactables}
+    assert by_id["counter"].type == "object"
+    assert by_id["student"].type == "npc"
+    assert by_id["vampire_crowd"].type == "npc"
+    assert by_id["vampire_crowd"].topics == ()
+    assert by_id["vampire_crowd"].extra["count"] == "=pc*2"
+    assert by_id["vampire_crowd"].extra["if_combat"]["method"] == "烟雾弹"
+    assert by_id["rayfield"].visible_if == C.Flag("met:rayfield")
+    assert by_id["rayfield"].memory == {}
+
+
+def test_opera_entry_survivors_override_previous_combat_script():
+    story = S.compile_story("opera")
+    groups = story.scene("a3.entry").encounter.groups
+    refs = {g["ref"]: g for g in groups if isinstance(g, dict) and g.get("ref")}
+    assert refs["opera_clown"]["script"] == {}
+    assert refs["opera_monk"]["script"] == {}
 
 
 # ---------- 三层剧本结构：场景 / 互动点 / 互动内容 ----------
@@ -299,6 +471,19 @@ def test_three_layer_scene_compiles():
     assert poster.actions[0]["id"] == "buy_ticket"
 
 
+def test_topic_check_can_offer_multiple_equivalent_skills():
+    raw = _three_layer_story()
+    topic = raw["acts"][0]["scenes"][0]["interactables"][0]["topics"][0]
+    topic["check"] = {
+        "skills": ["犯罪学", "图书馆检索", "街头智慧"],
+        "dv": 13,
+    }
+    story = S.compile_dict(raw)
+    check = story.scene("s1").interactable("student").topics[0].check
+    assert check.skills == ("犯罪学", "图书馆检索", "街头智慧")
+    assert check.dv == 13
+
+
 def test_interactable_npc_is_visible_through_story_npc_api():
     story = S.compile_dict(_three_layer_story())
     npc = story.npc("student", "s1")
@@ -339,6 +524,23 @@ def test_topic_cannot_reveal_unregistered_clue():
     with pytest.raises(S.StoryError) as exc:
         S.compile_dict(raw)
     assert "未登记的线索" in str(exc.value)
+
+
+def test_action_move_target_is_validated_at_compile_time():
+    raw = _three_layer_story()
+    raw["acts"][0]["scenes"][0]["interactables"].append({
+        "id": "lever",
+        "type": "object",
+        "label": "机关",
+        "actions": [{
+            "id": "pull_lever",
+            "steps": [{"op": "move", "to": "ghost_scene"}],
+        }],
+    })
+    with pytest.raises(S.StoryError) as exc:
+        S.compile_dict(raw)
+    assert "pull_lever" in str(exc.value)
+    assert "ghost_scene" in str(exc.value)
 
 
 # ---------- 编译期校验（写错要炸） ----------
@@ -485,7 +687,7 @@ def test_available_filters_by_condition():
     warm = C.Context(world=C.World(items={"演出票"},
                                    talked={"student": {"论文"}}))
     assert {e.to for e in story.available("a1.students", warm)} == {
-        "a1.opera", "a2.office"}
+        "a1.opera_intro", "a2.office"}
 
     # 加了条件之后，条件不满足就不可走
     raw = _base()
@@ -503,7 +705,7 @@ def test_available_filters_by_condition():
 def test_available_excludes_battle_edges():
     story = S.compile_story("opera")
     ctx = C.Context(world=C.World(battle="won"))
-    got = story.available("a3.church", ctx)
+    got = story.available("a3.chapel", ctx)
     assert all(e.kind != "battle" for e in got)
 
 

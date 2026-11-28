@@ -101,7 +101,7 @@ def env():
 
 def test_every_atom_returns_ok_envelope(env):
     for name in ("self", "party", "npc", "look", "map", "fight", "campaign",
-                 "progress", "flags", "actors", "memory"):
+                 "progress", "flags", "actors", "memory", "secrets"):
         got = getattr(env, name)()
         assert isinstance(got, dict), name
         assert "ok" in got, name
@@ -111,7 +111,7 @@ def test_every_atom_returns_ok_envelope(env):
 def test_json_serialisable(env):
     """眼返回的东西必须能直接序列化——DM 层不想处理怪对象。"""
     for name in ("self", "party", "npc", "look", "campaign", "progress",
-                 "flags", "actors", "memory"):
+                 "flags", "actors", "memory", "secrets"):
         json.dumps(getattr(env, name)(), ensure_ascii=False)
 
 
@@ -189,8 +189,8 @@ def test_look_marks_exit_unavailable_without_ticket(env):
     got = env.look()
     assert got["ok"] is True
     by_to = {e["to"]: e for e in got["exits"]}
-    assert by_to["a1.opera"]["ok"] is False
-    assert "演出票" in by_to["a1.opera"]["why"]
+    assert by_to["a1.opera_intro"]["ok"] is False
+    assert "演出票" in by_to["a1.opera_intro"]["why"]
 
 
 def test_look_marks_exit_available_with_ticket(env):
@@ -204,7 +204,7 @@ def test_look_marks_exit_available_with_ticket(env):
     ops.grant("u1", "演出票", kind="quest")
     got = env.look()
     by_to = {e["to"]: e for e in got["exits"]}
-    assert by_to["a1.opera"]["ok"] is True
+    assert by_to["a1.opera_intro"]["ok"] is True
 
 
 def test_look_shows_visible_interactables_and_their_actions(env):
@@ -213,9 +213,9 @@ def test_look_shows_visible_interactables_and_their_actions(env):
     by_id = {it["id"]: it for it in got["interactables"]}
     assert by_id["student"]["type"] == "npc"
     assert by_id["student"]["memory_enabled"] is False
-    assert {t["id"] for t in by_id["student"]["topics"]} == {
-        "论文", "吸血鬼", "演出",
-    }
+    assert {t["id"] for t in by_id["student"]["topics"]} == {"论文"}
+    assert {t["id"] for t in by_id["student_vamp"]["topics"]} == {"吸血鬼"}
+    assert {t["id"] for t in by_id["student_fashion"]["topics"]} == {"演出"}
     assert by_id["poster"]["type"] == "object"
     assert by_id["poster"]["actions"][0]["id"] == "buy_ticket"
     assert by_id["poster"]["actions"][0]["available"] is True
@@ -225,9 +225,21 @@ def test_simple_npc_has_no_memory_blob(env):
     env.save.set_scene("a1.students")
     got = env.npc("student")
     npc = got["npcs"][0]
-    assert npc["name"] == "学生"
+    assert npc["name"] == "抱着论文夹的学生"
     assert npc["memory_enabled"] is False
     assert npc["memory"] is None
+
+
+def test_eye_returns_story_and_npc_secrets(env):
+    got = env.secrets()
+    assert got["ok"] is True
+    assert {s["id"] for s in got["secrets"]} >= {
+        "master_plan", "russwin_goal", "barbara_husband",
+    }
+
+    env.save.set_scene("a1.opera")
+    clown = env.npc("clown")["npcs"][0]
+    assert clown["secret"]
 
 
 def _eye_with_story(raw, scene="s1"):
@@ -420,7 +432,7 @@ def test_party_uses_live_when_available(env):
 
 def test_story_encounter_keeps_net():
     story = S.compile_story("opera")
-    net = story.scene("a3.church").encounter.net
+    net = story.scene("a3.chapel").encounter.net
     assert net["access"]["name"] == "接线盒"
     assert net["access"]["dv"] == 8
     assert net["nodes"][0]["id"] == "turrets"
@@ -429,14 +441,14 @@ def test_story_encounter_keeps_net():
 
 
 def test_look_includes_encounter_and_net(env):
-    env.save.set_scene("a3.church")
+    env.save.set_scene("a3.chapel")
     got = env.look()
     assert got["encounter"]["on_win"] == "a3.ending"
     assert got["encounter"]["net"]["access"]["dv"] == 8
 
 
 def test_net_spec_returns_current_scene_net(env):
-    env.save.set_scene("a3.church")
+    env.save.set_scene("a3.chapel")
     got = env.net_spec()
     assert got["ok"] is True
     assert got["net"]["nodes"][0]["name"] == "炮塔控制节点"

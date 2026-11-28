@@ -10,6 +10,7 @@
     mark    记线索 / 话题 / 旗标
     reveal  取一段剧情文本（只读）
     record  写事件流水
+    contact 发起一次远程联系（电话/短信/中间人；不隐含前置条件）
     battle  战斗进出（交给战斗状态机）
 
 复杂动作（engine/action.py）由这些原子按剧本数据组合而成。
@@ -176,7 +177,7 @@ class Ops:
                           data={"eb": eb, "hp": hp, "sp": sp})
 
     def grant(self, owner_qq: str, item: str, *, kind: str = "gear",
-              source: str = "story") -> StepResult:
+              source: str = "story", value_eb: int = 0) -> StepResult:
         """给一件东西。重复给是 no-op。
 
         kind 区分普通装备 / 剧情道具 / 消耗品（见 save.Item）——
@@ -191,10 +192,12 @@ class Ops:
         gear = list(card.gear or [])
         if card.has_item(name):
             return StepResult("grant", ok=True, detail="已经有 " + name)
-        gear.append(Item(name=name, kind=kind, source=source))
+        gear.append(Item(name=name, kind=kind, source=source,
+                         value_eb=int(value_eb or 0)))
         self._write_gear(owner_qq, gear)
         return StepResult("grant", ok=True, detail="得到 " + name,
-                          data={"item": name, "kind": kind})
+                          data={"item": name, "kind": kind,
+                                "value_eb": int(value_eb or 0)})
 
     def take(self, owner_qq: str, item: str) -> StepResult:
         """收走一件东西。没有就失败（避免「凭空交出去」）。"""
@@ -213,7 +216,8 @@ class Ops:
 
     # -- 换场 ----------------------------------------------------------
 
-    def move(self, to: str, *, ctx: Context | None = None) -> StepResult:
+    def move(self, to: str, *, ctx: Context | None = None,
+             action=None) -> StepResult:
         """校验边 + 换场。**不带代价**（代价写在 Action 的步骤里）。
 
         只认本场声明过的出口，且条件必须满足
@@ -226,6 +230,18 @@ class Ops:
         if target == current:
             raise OpError("已经在 " + current, code="same_scene")
         context = ctx or Context(world=self.save.world())
+        if action is not None:
+            allowed = {
+                str(step.args.get("to") or "")
+                for step in getattr(action, "steps", ())
+                if step.op == "move"
+            }
+            if target in allowed:
+                self.save.set_scene(target)
+                return StepResult(
+                    "move", ok=True, detail="前往 " + target,
+                    data={"from": current, "to": target, "via": "action"},
+                )
         edges = [e for e in self.story.available(current, context)
                  if e.to == target]
         if not edges:
@@ -323,13 +339,39 @@ class Ops:
         eid = self.save.record(kind, text, data=data, actor=actor)
         return StepResult("record", ok=True, detail=text, data={"id": eid})
 
+    def contact(self, target: str, *, via: str = "", text: str = "",
+                actor: str = "") -> StepResult:
+        """发起一次远程联系。
+
+        这是通用原子，不判断“打电话是否合理”；Action 可以用自己的 when
+        决定是否出现，也可以完全不设前置条件。
+        """
+        who = str(target or "").strip()
+        if not who:
+            raise OpError("远程联系缺少对象", code="bad_contact")
+        channel = str(via or "").strip()
+        message = str(text or "").strip()
+        detail = ("通过" + channel if channel else "") + "联系" + who
+        if message:
+            detail += "：" + message
+        eid = self.save.record(
+            "contact", detail,
+            data={"target": who, "via": channel, "text": message},
+            actor=actor,
+        )
+        return StepResult(
+            "contact", ok=True, detail=detail,
+            data={"id": eid, "target": who, "via": channel},
+        )
+
     # -- 战斗交接 ------------------------------------------------------
 
-    def battle(self, op: str, *, result: str = "") -> StepResult:
+    def battle(self, op: str, *, result: str = "", actor: str = "") -> StepResult:
         """战斗进出。**只做交接**，不跑战斗。
 
         enter  -> 交出遭遇单（谁、什么修正、退出条件），战斗层照着开打
         leave  -> 回报结果（won/lost/withdraw），剧情层据此走边
+        join   -> 把一个待命演员拉进场（实际执行在战斗状态机）
         """
         action = str(op or "").strip()
         scene = self.story.scene(self.save.scene())
@@ -360,7 +402,13 @@ class Ops:
             self.save.set_battle_result(value)
             return StepResult("battle", ok=True, detail="战斗结果：" + value,
                               data={"result": value})
-        raise OpError("battle 只认 enter / leave：" + action, code="bad_op")
+        if action == "join":
+            who = str(actor or "").strip()
+            if not who:
+                raise OpError("join 缺少 actor", code="bad_actor")
+            return StepResult("battle", ok=True, detail="增援：" + who,
+                              data={"actor": who})
+        raise OpError("battle 只认 enter / leave / join：" + action, code="bad_op")
 
     # -- 玩家状态写入（窄口：只写加减结果 / gear） ---------------------
 

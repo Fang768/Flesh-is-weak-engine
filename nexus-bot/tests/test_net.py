@@ -16,7 +16,7 @@ def net(monkeypatch):
     _card = roster.build(template="独狼", name="肆拾")
     _card.setdefault("state", {})["cyber"] = ["交互接口"]  # 网行前置
     roster.save(c, "g1", "u1", _card)
-    gate.set_scene(camp.id, "a3.church")
+    gate.set_scene(camp.id, "a3.chapel")
     yield c, gate, camp
     c.close()
 
@@ -30,7 +30,7 @@ def _force_pc_turn(c):
 
 
 def _net_spec():
-    return story.load("opera")["scenes"]["a3.church"]["encounter"]["net"]
+    return story.load("opera")["scenes"]["a3.chapel"]["encounter"]["net"]
 
 
 def test_net_spec_has_access_and_node(net):
@@ -43,7 +43,7 @@ def test_net_spec_has_access_and_node(net):
 
 def test_control_before_access_is_refused(net):
     c, gate, camp = net
-    combat.start(c, "g1", campaign_id=camp.id, scene="a3.church",
+    combat.start(c, "g1", campaign_id=camp.id, scene="a3.chapel",
                  enemies=(("自动炮塔", 2),), roller=dice.RandomRoller())
     msg = combat.net_action(c, "g1", "u1", "切断电缆")
     assert "还没接入" in msg
@@ -52,7 +52,7 @@ def test_control_before_access_is_refused(net):
 
 def test_access_persists_then_control_stops_turrets(net):
     c, gate, camp = net
-    combat.start(c, "g1", campaign_id=camp.id, scene="a3.church",
+    combat.start(c, "g1", campaign_id=camp.id, scene="a3.chapel",
                  enemies=(("自动炮塔", 2),), roller=dice.RandomRoller())
 
     first = combat.net_action(c, "g1", "u1", "接入接线盒",
@@ -69,7 +69,7 @@ def test_access_persists_then_control_stops_turrets(net):
 
 def test_ice_attack_hit_deals_2d6_after_failed_control(net):
     c, gate, camp = net
-    combat.start(c, "g1", campaign_id=camp.id, scene="a3.church",
+    combat.start(c, "g1", campaign_id=camp.id, scene="a3.chapel",
                  enemies=(("自动炮塔", 1),), roller=dice.RandomRoller())
     combat.net_action(c, "g1", "u1", "接入接线盒",
                       roller=dice.ScriptedRoller([10]))
@@ -87,7 +87,7 @@ def test_ice_attack_hit_deals_2d6_after_failed_control(net):
 
 def test_ice_attack_miss_leaves_hp_untouched(net):
     c, gate, camp = net
-    combat.start(c, "g1", campaign_id=camp.id, scene="a3.church",
+    combat.start(c, "g1", campaign_id=camp.id, scene="a3.chapel",
                  enemies=(("自动炮塔", 1),), roller=dice.RandomRoller())
     combat.net_action(c, "g1", "u1", "接入接线盒",
                       roller=dice.ScriptedRoller([10]))

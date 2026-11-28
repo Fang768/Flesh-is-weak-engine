@@ -84,7 +84,8 @@ def match(story_id: str, scene_id: str, text: str) -> tuple[str, dict] | None:
         npc = inline_npc(story_id, scene_id, key) \
             or ((data.get("npcs") or {}).get(key) or {})
         name = str(npc.get("name") or "")
-        if name and name in body:
+        keywords = [str(x) for x in (npc.get("keywords") or []) if str(x)]
+        if (name and name in body) or any(word in body for word in keywords):
             return key, npc
     return None
 

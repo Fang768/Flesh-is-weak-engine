@@ -25,6 +25,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .check_spec import CheckSpec, CheckSpecError, parse_check
 from .conditions import (
     Always,
     Battle,
@@ -51,6 +52,7 @@ class Clue:
     id: str
     text: str = ""
     skill: str = ""
+    skills: tuple = ()
     stat: str = ""
     dv: int = 0
     keywords: tuple = ()
@@ -95,7 +97,7 @@ class Edge:
     kind: str = "exit"
     label: str = ""
     #: 走这条边要不要检定（None = 不检定，直接过去）
-    check: dict | None = None
+    check: CheckSpec | None = None
     #: 检定失败的落点（None = 留在原地）
     on_fail: str = ""
     #: 不检定时的固定代价（例如 {"eb": 50}）
@@ -176,7 +178,7 @@ class Interactable:
                     "id": topic.id,
                     "label": topic.label,
                     "keywords": list(topic.keywords),
-                    "check": dict(topic.check) if topic.check else None,
+                    "check": topic.check.to_dict() if topic.check else None,
                     "when": topic.when.describe() if topic.when else "",
                 }
                 for topic in self.topics
@@ -184,6 +186,37 @@ class Interactable:
             "_interactable": True,
         })
         return out
+
+
+@dataclass(frozen=True)
+class Trigger:
+    """静态触发描述：事件 + 匹配条件 + 后续步骤。
+
+    这里不执行任何东西。剧情/战斗状态机发出事件时，再用 event 和 match
+    找到对应 Trigger，并交给通用 Action executor 执行 steps。
+    """
+
+    id: str
+    event: str
+    match: dict = field(default_factory=dict)
+    #: 事件发生后何时结算：immediate / soon / scene_end。
+    #: soon 是静态叙事语义，不换算成具体轮数或分钟。
+    timing: str = "immediate"
+    when: Condition | None = None
+    steps: tuple = ()
+    once: bool = True
+    note: str = ""
+    source: str = ""
+
+
+@dataclass(frozen=True)
+class Secret:
+    """DM 静态秘密：玩家尚未得知的剧本真相。"""
+
+    id: str
+    text: str
+    source: str = ""
+    tags: tuple = ()
 
 
 @dataclass
@@ -197,6 +230,8 @@ class Scene:
     clues: tuple = ()
     #: 场景里的可互动点（npc/object）；空 = 旧扁平格式
     interactables: tuple = ()
+    #: 静态触发声明；不包含运行时触发历史
+    triggers: tuple = ()
     encounter: Encounter | None = None
     ending: str = ""
     rewards: dict = field(default_factory=dict)
@@ -246,6 +281,7 @@ class Story:
     scenes: dict = field(default_factory=dict)
     edges: dict = field(default_factory=dict)
     npcs: dict = field(default_factory=dict)
+    secrets: tuple = ()
     endings: dict = field(default_factory=dict)
 
     # -- 查询接口（剧情状态机只通过这些说话） --------------------------
@@ -273,6 +309,15 @@ class Story:
         act = self.act_of(scene_id)
         return act.goal if act else ""
 
+    def triggers_for(self, scene_id: str, event: str = "") -> list:
+        scene = self.scenes.get(scene_id)
+        if scene is None:
+            return []
+        return [
+            trigger for trigger in scene.triggers
+            if not event or trigger.event == event
+        ]
+
     def outgoing(self, scene_id: str) -> list:
         return list(self.edges.get(scene_id, ()))
 
@@ -299,6 +344,33 @@ class Story:
         from .action import build_actions
 
         return build_actions(self, scene)
+
+    def action_moves(self, scene_id: str) -> list:
+        """Action 内部声明的换场目标（不依赖场景 exits）。"""
+        out = []
+        for action in self.actions_of(scene_id):
+            for step in action.steps:
+                if step.op != "move":
+                    continue
+                target = str(step.args.get("to") or "").strip()
+                if target and target not in out:
+                    out.append(target)
+        return out
+
+    def trigger_moves(self, scene_id: str) -> list:
+        """Trigger 静态步骤中声明的潜在换场目标。"""
+        from .action import parse_step
+
+        out = []
+        for trigger in self.triggers_for(scene_id):
+            for raw in trigger.steps:
+                step = parse_step(raw)
+                if step.op != "move":
+                    continue
+                target = str(step.args.get("to") or "").strip()
+                if target and target not in out:
+                    out.append(target)
+        return out
 
     def available(self, scene_id: str, ctx) -> list:
         """当前世界状态下**能走**的边。
@@ -336,7 +408,10 @@ class Story:
         """from_id -> [to, ...]，给测试/文档看整条剧情线。"""
         out = {}
         for sid in self.scenes:
-            out[sid] = [e.to for e in self.outgoing(sid)]
+            targets = [e.to for e in self.outgoing(sid)]
+            targets.extend(self.action_moves(sid))
+            targets.extend(self.trigger_moves(sid))
+            out[sid] = list(dict.fromkeys(targets))
         return out
 
     def reachable(self) -> set:
@@ -346,11 +421,14 @@ class Story:
         queue = [start]
         while queue:
             cur = queue.pop()
-            for edge in self.outgoing(cur):
-                if edge.to not in seen:
-                    seen.add(edge.to)
-                    if edge.to in self.scenes:
-                        queue.append(edge.to)
+            targets = [e.to for e in self.outgoing(cur)]
+            targets.extend(self.action_moves(cur))
+            targets.extend(self.trigger_moves(cur))
+            for target in targets:
+                if target not in seen:
+                    seen.add(target)
+                    if target in self.scenes:
+                        queue.append(target)
         return seen
 
 
@@ -419,6 +497,7 @@ def compile_dict(raw: dict, *, story_id: str = "") -> Story:
         scenes=scenes,
         edges=edges,
         npcs={str(k): dict(v) for k, v in (raw.get("npcs") or {}).items()},
+        secrets=_compile_secrets(raw.get("secrets")),
         endings={str(k): str(v) for k, v in (raw.get("endings") or {}).items()},
     )
     validate(story)
@@ -455,13 +534,25 @@ def _build_scene(raw: dict, *, act_id: str, act_title: str) -> Scene:
         if cid in clue_ids:
             raise StoryError(sid + " 的线索 id 重复：" + cid)
         clue_ids.add(cid)
+        raw_skills = tuple(
+            str(x) for x in (c.get("skills") or ()) if str(x).strip()
+        )
+        skill = str(c.get("skill") or "").strip()
+        dv = int(c.get("dv") or 0)
+        if isinstance(c.get("check"), dict):
+            parsed = _parse_check(
+                c["check"], sid + "/clue/" + cid)
+            raw_skills = parsed.skills
+            skill = parsed.skill
+            dv = parsed.dv
         clues.append(
             Clue(
                 id=cid,
                 text=str(c.get("text") or ""),
-                skill=str(c.get("skill") or ""),
+                skill=skill,
+                skills=raw_skills,
                 stat=str(c.get("stat") or ""),
-                dv=int(c.get("dv") or 0),
+                dv=dv,
                 keywords=tuple(str(k) for k in (c.get("keywords") or [])),
                 visible_if=_parse_optional_when(
                     c.get("visible_if"), sid + "/clue/" + cid + "/visible_if"),
@@ -583,6 +674,49 @@ def _build_scene(raw: dict, *, act_id: str, act_title: str) -> Scene:
             y=int(item.get("y") or -1),
         ))
 
+    triggers: list = []
+    seen_triggers: set = set()
+    trigger_events = {
+        "scene_enter", "scene_beat", "zone_enter",
+        "action_completed", "topic_result", "combat_event",
+    }
+    trigger_timings = {"immediate", "soon", "scene_end"}
+    for item in raw.get("triggers") or []:
+        if not isinstance(item, dict):
+            raise StoryError(sid + " 的 trigger 必须是对象")
+        tid = str(item.get("id") or "").strip()
+        event = str(item.get("event") or "").strip()
+        if not tid:
+            raise StoryError(sid + " 的 trigger 缺少 id")
+        if tid in seen_triggers:
+            raise StoryError(sid + " 的 trigger id 重复：" + tid)
+        if event not in trigger_events:
+            raise StoryError(
+                sid + "/" + tid + " 的 trigger.event 不认识：" + event)
+        timing = str(item.get("timing") or "immediate").strip()
+        if timing not in trigger_timings:
+            raise StoryError(
+                sid + "/" + tid + " 的 trigger.timing 不认识：" + timing)
+        steps = tuple(
+            dict(x) for x in (item.get("steps") or [])
+            if isinstance(x, dict)
+        )
+        if not steps:
+            raise StoryError(sid + "/" + tid + " 的 trigger 没有 steps")
+        seen_triggers.add(tid)
+        triggers.append(Trigger(
+            id=tid,
+            event=event,
+            match=dict(item.get("match") or {}),
+            timing=timing,
+            when=_parse_when_field(
+                item.get("when"), sid + "/trigger/" + tid),
+            steps=steps,
+            once=bool(item.get("once", True)),
+            note=str(item.get("note") or ""),
+            source=str(item.get("source") or ""),
+        ))
+
     scene = Scene(
         id=sid,
         name=str(raw.get("name") or sid),
@@ -592,6 +726,7 @@ def _build_scene(raw: dict, *, act_id: str, act_title: str) -> Scene:
         npcs=tuple(npcs),
         clues=tuple(clues),
         interactables=tuple(interactables),
+        triggers=tuple(triggers),
         encounter=encounter,
         ending=str(raw.get("ending") or ""),
         rewards=dict(raw.get("rewards") or {}),
@@ -638,21 +773,13 @@ def _parse_optional_when(spec, where: str):
 
 
 def _parse_check(spec, where: str):
-    """NPC 话题的检定：技能名 + 正整数 DV。"""
+    """NPC 话题的检定：单技能或多技能等价检定。"""
     if spec is None:
         return None
-    if not isinstance(spec, dict):
-        raise StoryError(where + " 的 check 必须是对象")
-    skill = str(spec.get("skill") or "").strip()
-    if not skill:
-        raise StoryError(where + " 的 check 缺少 skill")
     try:
-        dv = int(spec.get("dv"))
-    except (TypeError, ValueError) as exc:
-        raise StoryError(where + " 的 check.dv 必须是整数") from exc
-    if dv <= 0:
-        raise StoryError(where + " 的 check.dv 必须大于 0")
-    return {**dict(spec), "skill": skill, "dv": dv}
+        return parse_check(spec, where=where + " 的 check")
+    except CheckSpecError as exc:
+        raise StoryError(str(exc)) from exc
 
 
 def _reveal_entry(raw) -> dict:
@@ -665,6 +792,44 @@ def _set_entry(raw) -> dict:
     if isinstance(raw, dict):
         return dict(raw)
     return {"flag": str(raw)}
+
+
+def _compile_secrets(raw) -> tuple:
+    """剧本级 DM-only 秘密；不参与条件判定，也不自动向玩家揭示。"""
+    rows = []
+    if isinstance(raw, dict):
+        source = raw.items()
+    else:
+        source = (
+            (str(item.get("id") or ""), item)
+            for item in (raw or ())
+            if isinstance(item, dict)
+        )
+    seen: set = set()
+    for ident, item in source:
+        sid = str(ident or "").strip()
+        if not sid:
+            raise StoryError("秘密缺少 id")
+        if sid in seen:
+            raise StoryError("秘密 id 重复：" + sid)
+        if isinstance(item, str):
+            text = item
+            meta = {}
+        elif isinstance(item, dict):
+            text = str(item.get("text") or "")
+            meta = item
+        else:
+            raise StoryError("秘密必须是文本或对象：" + sid)
+        if not text.strip():
+            raise StoryError("秘密没有正文：" + sid)
+        seen.add(sid)
+        rows.append(Secret(
+            id=sid,
+            text=text,
+            source=str(meta.get("source") or ""),
+            tags=tuple(str(x) for x in (meta.get("tags") or ())),
+        ))
+    return tuple(rows)
 
 
 def _edges_from_exits(scene: Scene) -> list:
@@ -820,29 +985,67 @@ def validate(story: Story) -> None:
             problems.append(
                 scene.id + " 的 ending 不存在：" + scene.ending)
 
-    # 3) 死路：既没有出边、也不是结局场景
+    # 3) Action 定义与内部换场目标
+    from .action import ActionError, build_actions, parse_step
+
+    scene_actions: dict = {}
     for scene in story.scenes.values():
-        if story.outgoing(scene.id):
+        try:
+            actions = build_actions(story, scene)
+            scene_actions[scene.id] = actions
+        except ActionError as exc:
+            problems.append(scene.id + " 的动作定义有问题：" + str(exc))
+            continue
+        for action in actions:
+            for step in action.steps:
+                if step.op != "move":
+                    continue
+                target = str(step.args.get("to") or "").strip()
+                if target and target not in known:
+                    problems.append(
+                        "Action " + action.id + " 的换场目标不存在：" + target)
+        for trigger in scene.triggers:
+            try:
+                steps = tuple(parse_step(step) for step in trigger.steps)
+            except ActionError as exc:
+                problems.append(
+                    "Trigger " + trigger.id + " 的步骤有问题：" + str(exc))
+                continue
+            for step in steps:
+                if step.op != "move":
+                    continue
+                target = str(step.args.get("to") or "").strip()
+                if target and target not in known:
+                    problems.append(
+                        "Trigger " + trigger.id
+                        + " 的换场目标不存在：" + target)
+
+    # 4) 死路：既没有出边、Action 换场，也不是结局场景
+    for scene in story.scenes.values():
+        moves = [
+            str(step.args.get("to") or "")
+            for action in scene_actions.get(scene.id, ())
+            for step in action.steps
+            if step.op == "move"
+        ]
+        moves.extend(
+            str(step.get("to") or "")
+            for trigger in scene.triggers
+            for step in trigger.steps
+            if step.get("op") == "move"
+        )
+        if story.outgoing(scene.id) or moves:
             continue
         if scene.ending:
             continue
         problems.append(
             scene.id + " 是死路：没有 exits / gates / on_win / ending")
 
-    # 4) 不可达
+    # 5) 不可达
     reachable = story.reachable()
     for sid in story.scenes:
         if sid not in reachable:
             problems.append(sid + " 不可达：从第一场景走不到")
-
-    # 5) 三层互动数据结构必须在编译期完成校验，不能等到执行时才炸
-    from .action import ActionError, build_actions
-
-    for scene in story.scenes.values():
-        try:
-            build_actions(story, scene)
-        except ActionError as exc:
-            problems.append(scene.id + " 的动作定义有问题：" + str(exc))
 
     if problems:
         raise StoryError("剧本 " + story.id + " 有问题：\n  - "

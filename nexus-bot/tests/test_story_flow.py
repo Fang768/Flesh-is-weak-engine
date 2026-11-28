@@ -93,13 +93,16 @@ def test_opera_has_no_fabricated_gates():
 def test_opera_keeps_the_real_pick_lock_check():
     """原文确实写了「通过一个 DV9 的撬锁技能鉴定」，这条保留。"""
     sc = story.scene("opera", "a2.office") or {}
-    gates = sc.get("gates") or []
-    assert [(g["skill"], g["dv"]) for g in gates] == [("撬锁", 9)]
+    door = next(x for x in sc["interactables"] if x["id"] == "office_door")
+    actions = {a["id"]: a for a in door["actions"]}
+    assert actions["pick_office_lock"]["steps"][0]["skill"] == "撬锁"
+    assert actions["pick_office_lock"]["steps"][0]["dv"] == 9
+    assert actions["force_office_door"]["steps"][0]["dv"] == 13
 
 
 def test_opera_encounters_all_advance_on_win():
     """每场战斗都要有 on_win，否则打完出不去。"""
-    for sid in ("a1.opera", "a3.entry", "a3.church"):
+    for sid in ("a1.opera", "a3.entry", "a3.chapel"):
         enc = (story.scene("opera", sid) or {}).get("encounter") or {}
         assert enc.get("on_win"), f"{sid} 打完没有 on_win，推不动"
 
@@ -109,18 +112,26 @@ def test_opera_switching_scenes_are_reachable():
     for act in story.load("opera")["acts"]:
         for sc in act["scenes"]:
             enc = sc.get("encounter") or {}
+            trigger_moves = [
+                step for trigger in (sc.get("triggers") or [])
+                for step in (trigger.get("steps") or [])
+                if step.get("op") == "move"
+            ]
             can_move = bool(story.exits_of(sc)) or bool(enc.get("on_win")) \
-                or bool(sc.get("ending"))
+                or bool(sc.get("ending")) or bool(trigger_moves)
             assert can_move, f"{sc['id']} 是死路：没有 exits / on_win / ending"
 
 
 def test_opera_clues_come_from_the_book():
     """原文明写的检定改成 clues：查得到，但不挡路。"""
     office = story.scene("opera", "a2.office_in") or {}
-    dvs = {(c["skill"], c["dv"]) for c in (office.get("clues") or [])}
+    dvs = {(c["skill"], c["dv"]) for c in (office.get("clues") or [])
+           if c.get("skill")}
     assert ("觉察", 9) in dvs        # 原文：DV9 觉察发现照片
     assert ("觉察", 13) in dvs       # 原文：DV13 觉察发现衣柜/冰箱
-    assert ("犯罪学", 13) in dvs     # 原文：DV13 犯罪学认出人头
+    head = next(c for c in office["clues"] if c["id"] == "office_head")
+    assert head["skills"] == ["犯罪学", "图书馆检索", "街头智慧"]
+    assert head["dv"] == 13
     # 线索不占 gate，所以不推进场景
     assert not (office.get("gates") or [])
 
@@ -137,7 +148,10 @@ def test_inline_npc_is_recognized():
     from core import npc_flow
 
     keys = npc_flow._scene_npcs("opera", "a1.students")
-    assert keys == ["student"]
+    assert keys == [
+        "student", "student_skeptic", "student_fashion",
+        "student_night", "student_vamp", "student_muscle",
+    ]
 
 
 def test_inline_npc_match_works():
@@ -147,7 +161,7 @@ def test_inline_npc_match_works():
     assert hit is not None
     key, npc = hit
     assert key == "student"
-    assert npc.get("name") == "学生"
+    assert npc.get("name") == "抱着论文夹的学生"
 
 
 def test_npc_by_key_reads_inline():

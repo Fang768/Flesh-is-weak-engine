@@ -39,6 +39,10 @@ class World:
     visited: set = field(default_factory=set)
     #: 全队身上的东西（gear 并集）。条件 item:X 读它。
     items: set = field(default_factory=set)
+    #: 角色运行时快照（属性、技能、装备标签、义体、状态）。
+    actors: tuple = ()
+    #: 由场景/时间/天气注入的环境标签（例如「黑暗」「下雨」）。
+    environment: set = field(default_factory=set)
 
     def has_clue(self, clue_id: str) -> bool:
         return bool(clue_id) and clue_id in self.clues
@@ -194,6 +198,48 @@ class Item(Condition):
 
 
 @dataclass(frozen=True)
+class Member(Condition):
+    """队内成员条件：默认任意一人同时满足全部约束。
+
+    约束类型：
+
+    * gear_tag / cyberware / cyberware_tag / role / state
+    * stat: {"code": "COOL", "op": ">=", "value": 8}
+
+    ``mode="all"`` 表示每个有卡玩家都必须满足全部约束。
+    """
+
+    checks: tuple = ()
+    mode: str = "any"
+    tag: str = "member"
+
+    def matches(self, ctx: Context) -> bool:
+        actors = list(ctx.world.actors or ())
+        if not actors or not self.checks:
+            return False
+        results = [_actor_matches(actor, self.checks) for actor in actors]
+        return all(results) if self.mode == "all" else any(results)
+
+    def describe(self) -> str:
+        body = " & ".join(_actor_check_text(check) for check in self.checks)
+        return "member:" + self.mode + "(" + body + ")"
+
+
+@dataclass(frozen=True)
+class Environment(Condition):
+    """当前环境是否有某个通用标签。"""
+
+    name: str = ""
+    tag: str = "environment"
+
+    def matches(self, ctx: Context) -> bool:
+        return bool(self.name) and self.name in ctx.world.environment
+
+    def describe(self) -> str:
+        return "environment:" + str(self.name)
+
+
+@dataclass(frozen=True)
 class All(Condition):
     """全部满足。"""
 
@@ -279,6 +325,10 @@ def parse_when(spec) -> Condition:
             return Flag(str(value))
         if key == "item":
             return Item(str(value))
+        if key in ("member", "actor"):
+            return _parse_member(value)
+        if key == "environment":
+            return Environment(str(value))
         if key == "talked":
             if isinstance(value, dict):
                 return Talked(str(value.get("npc") or ""),
@@ -297,3 +347,106 @@ def _as_list(value) -> Iterable:
     if isinstance(value, (list, tuple)):
         return value
     return (value,)
+
+
+_MEMBER_TAGS = ("gear_tag", "cyberware", "cyberware_tag", "role", "state")
+_STAT_OPS = {">=", ">", "==", "<=", "<"}
+
+
+def _parse_member(spec) -> Member:
+    if not isinstance(spec, dict):
+        raise ConditionError("member 条件必须是对象：" + repr(spec))
+    mode = str(spec.get("mode") or "any").strip()
+    if mode not in ("any", "all"):
+        raise ConditionError("member.mode 只能是 any/all：" + mode)
+    checks: list = []
+    for key, value in spec.items():
+        if key == "mode":
+            continue
+        if key in _MEMBER_TAGS:
+            values = value if isinstance(value, (list, tuple)) else (value,)
+            for one in values:
+                text = str(one or "").strip()
+                if not text:
+                    raise ConditionError("member." + key + " 不能为空")
+                checks.append((key, text))
+            continue
+        if key == "stat":
+            if not isinstance(value, dict):
+                raise ConditionError("member.stat 必须是对象")
+            code = str(value.get("code") or "").strip().upper()
+            op = str(value.get("op") or ">=").strip()
+            if not code or "value" not in value:
+                raise ConditionError("member.stat 需要 code 和 value")
+            if op not in _STAT_OPS:
+                raise ConditionError("不支持的 stat 比较：" + op)
+            try:
+                target = int(value["value"])
+            except (TypeError, ValueError) as exc:
+                raise ConditionError("member.stat.value 必须是整数") from exc
+            checks.append(("stat", code, op, target))
+            continue
+        raise ConditionError("不认识的 member 条件：" + str(key))
+    if not checks:
+        raise ConditionError("member 条件至少要有一项约束")
+    return Member(checks=tuple(checks), mode=mode)
+
+
+def _actor_matches(actor: dict, checks: tuple) -> bool:
+    for check in checks:
+        kind = check[0]
+        if kind == "stat":
+            _, code, op, target = check
+            try:
+                value = int((actor.get("stats") or {}).get(code) or 0)
+            except (TypeError, ValueError):
+                return False
+            if not _compare(value, op, target):
+                return False
+        elif kind == "state":
+            states = set(actor.get("states") or ())
+            if check[1] == "*":
+                if not states:
+                    return False
+            elif check[1] not in states:
+                return False
+        elif kind == "role":
+            role = str(actor.get("role") or "")
+            if check[1] == "*":
+                if not role:
+                    return False
+            elif role != check[1]:
+                return False
+        else:
+            field = {
+                "gear_tag": "gear_tags",
+                "cyberware": "cyberware",
+                "cyberware_tag": "cyberware_tags",
+            }[kind]
+            values = set(actor.get(field) or ())
+            if check[1] == "*":
+                if not values:
+                    return False
+            elif check[1] not in values:
+                return False
+    return True
+
+
+def _compare(value: int, op: str, target: int) -> bool:
+    if op == ">=":
+        return value >= target
+    if op == ">":
+        return value > target
+    if op == "==":
+        return value == target
+    if op == "<=":
+        return value <= target
+    if op == "<":
+        return value < target
+    return False
+
+
+def _actor_check_text(check: tuple) -> str:
+    if check[0] == "stat":
+        return "stat." + check[1] + " " + check[2] + " " + str(check[3])
+    return str(check[0]) + ":" + str(check[1])

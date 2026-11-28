@@ -634,6 +634,8 @@ def present(combat: "Combat", c: "Combatant") -> bool:
     if c.side == "pc":
         return True
     script = c.script or {}
+    if script.get("join") == "manual":
+        return False          # 触发器驱动入场，不靠 join_when/join_round
     try:
         join = int(script.get("join_round") or 1)
     except (TypeError, ValueError):
@@ -667,6 +669,29 @@ def pending_join(combat: "Combat") -> list:
     """场外等着的增援（活着但还没入场）。"""
     return [c for c in combat.combatants
             if c.side != "pc" and c.alive and not present(combat, c)]
+
+
+def join_actor(conn, group_id: str, actor_name: str) -> bool:
+    """把一个待命增援立刻拉进场。触发器 `battle join` 的实际执行点。"""
+    fight = load(conn, group_id)
+    if fight is None or not fight.active:
+        return False
+    want = str(actor_name or "").strip()
+    if not want:
+        return False
+    for c in fight.combatants:
+        if c.side == "pc":
+            continue
+        if c.name != want and c.actor_id != want:
+            continue
+        script = dict(c.script or {})
+        script.pop("join_when", None)
+        script.pop("join", None)
+        script["join_round"] = 1
+        c.script = script
+        _save(conn, fight)
+        return True
+    return False
 
 def foes(combat: "Combat", actor: "Combatant") -> list["Combatant"]:
     """actor 能打谁：按阵营关系表算，未声明的阵营默认敌视所有非本阵营。
@@ -3520,8 +3545,10 @@ def looks_like_grenade(text: str) -> bool:
 
 def grenades(card) -> list[str]:
     """卡上带着的爆炸物（名称含「手榴弹 / 手雷」）。"""
-    gear = list((card or {}).get("gear") or [])
-    return [g for g in gear if "手榴弹" in g or "手雷" in g]
+    from core import gear as gear_util
+
+    return [name for name in gear_util.names((card or {}).get("gear"))
+            if "手榴弹" in name or "手雷" in name]
 
 
 def _spend_gear(conn, group_id: str, owner_qq: str, item: str) -> bool:

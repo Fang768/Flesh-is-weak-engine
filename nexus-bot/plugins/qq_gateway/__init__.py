@@ -110,8 +110,9 @@ async def _(bot: Bot, event: GroupMessageCreateEvent):
             if card_flow.looks_meta(text, gid, uid):
                 reply = await card_flow.handle(gid, uid, text, force=True)
             else:
-                reply = ("🎲 回合玩法正在重构（新剧情状态机接入中）。"
-                         "先把「检定 …」「开打」「攻击」这些命令跑通。")
+                from core import turn_runner
+
+                reply = await turn_runner.handle(CONN, gid, uid, text)
         elif card_flow.looks_meta(text, gid, uid):
             # 空闲态只接系统类请求（建卡/认领/档案…），
             # 闲聊不进模型——窗口还开着，别把每句话都喂给 LLM。

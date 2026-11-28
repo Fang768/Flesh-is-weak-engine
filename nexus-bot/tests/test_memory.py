@@ -205,6 +205,27 @@ def test_progress_roundtrip(conn):
     assert prog["off_track"] == 0
 
 
+def test_save_progress_preserves_battle_result(conn):
+    """旧 progress 写入不能把引擎记的战斗结果清掉。"""
+    conn.execute(
+        "INSERT INTO scene_progress"
+        " (campaign_id, scene, clues_found, npcs_talked, gates_passed,"
+        "  off_track, nudged, battle_result, updated_at)"
+        " VALUES (?, ?, '[]', '[]', '[]', 0, '[]', 'won', 'x')",
+        (CID, "a1.hook"),
+    )
+    conn.commit()
+    memory.save_progress(conn, CID, "a1.hook", {
+        "clues_found": ["hook_missing"], "npcs_talked": [],
+        "gates_passed": [], "off_track": 0, "nudged": [],
+    })
+    row = conn.execute(
+        "SELECT battle_result FROM scene_progress"
+        " WHERE campaign_id = ? AND scene = ?", (CID, "a1.hook"),
+    ).fetchone()
+    assert row["battle_result"] == "won"
+
+
 def test_unresolved_counts_remaining_clues(conn):
     """悬而未决只给**存在性**提示，不给答案。"""
     memory.add_mark(conn, CID, scene="a1.hook", what="接委托", weight=3)
