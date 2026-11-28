@@ -148,7 +148,10 @@ async def run_turn(drama, text: str, *, proposer, narrator):
     }, ensure_ascii=False)
     try:
         raw = await narrator(NARRATE_SYSTEM, facts)
-        narration = str((raw or {}).get("narration") or "").strip()
+        if isinstance(raw, dict):
+            narration = str(raw.get("narration") or "").strip()
+        else:
+            narration = str(raw or "").strip()
     except Exception:  # noqa: BLE001 旁白失败只丢旁白，不改数值
         narration = ""
     reply = (result.describe() + ("\n" + narration if narration else "")).strip()

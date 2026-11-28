@@ -14,6 +14,11 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+from pathlib import Path
+
+# 直接 `python scripts/smoke_real.py` 时 sys.path[0] 是 scripts/，
+# 把项目根（nexus-bot）插进去，才能 import core / engine。
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from core import db, llm, turn_runner
 

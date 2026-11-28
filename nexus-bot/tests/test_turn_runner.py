@@ -70,6 +70,20 @@ def test_resolve_turn_proposes_routes_and_narrates():
     assert "你沿着出口走去" in reply
 
 
+def test_resolve_turn_accepts_plain_text_narrator():
+    """真实 llm.complete_text 返回字符串，不是 dict。"""
+    async def propose(system, user):
+        return {"verb": "move", "to": "s2", "skill": ""}
+
+    async def narrate(system, user):
+        return "你沿着出口走去。"
+
+    reply = asyncio.run(TR.resolve_turn(
+        _TurnDrama(), "去 s2", proposer=propose, narrator=narrate))
+    assert "前往s2" in reply
+    assert "你沿着出口走去" in reply
+
+
 class _ZoneDrama:
     def prompt(self):
         return {"zones": ["approach_altar"]}

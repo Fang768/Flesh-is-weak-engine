@@ -2,6 +2,7 @@
 # 启动 NapCat 容器（在 WSL 内以 root 执行）
 set -u
 LOG=/mnt/d/Code/Synthetic_Dawn/nexus-bot/logs/napcat_run.log
+mkdir -p "$(dirname "$LOG")"
 exec > "$LOG" 2>&1
 
 DEPLOY=/mnt/d/Code/Synthetic_Dawn/nexus-bot/deploy

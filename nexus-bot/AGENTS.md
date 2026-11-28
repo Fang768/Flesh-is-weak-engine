@@ -6,8 +6,7 @@
 
 1. **小步交付 + 自测**：每完成一个小模块，先自己测一遍再报告。
    - `./.venv/Scripts/python.exe -m pytest tests -q` 必须全绿
-   - `scripts/simulate.py` 已随旧 `turn_flow` 退役；新玩法测试写进 `tests/`，
-     等 `engine/drama.py` 接上后再恢复端到端模拟器
+   - 真模型链路用 `scripts/smoke_real.py` 冒烟（旧 `simulate.py` 已退役）
    - 多测不同情况与边界：正常路径、空输入、超长输入、权限不足、重复消息、
      并发、模型超时、没卡/没团/没战斗、过期状态
    - 碰到真实通道（QQ/模型）用 `--real` 真跑一遍

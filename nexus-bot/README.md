@@ -26,7 +26,7 @@ nexus-bot/
 ├─ core/                   平台无关业务（combat/battle_machine/turn_runner/dm_eyes/gear/…）
 ├─ cyberpunk/              RED 规则引擎（dice/stats/checks/damage/characters/weapon_catalog/…）
 ├─ engine/                 数据层+引擎层（story/conditions/save/ops/action/eyes/triggers/drama/check_spec）
-├─ plugins/                在线插件（qq_gateway 唯一入口 + cp_rules/nexus_ping）
+├─ plugins/                在线插件（qq_gateway 唯一入口 + cp_rules）
 ├─ story/                  剧本 JSON（opera.json / demo.json）
 ├─ maps/                   战斗地图 JSON
 ├─ data/                   SQLite（nexus.db）
@@ -57,10 +57,9 @@ nexus-bot/
 
 ## 验证
 
-在 QQ 里发 `/ping`，回复 `pong | 会话 <session_id>`（私聊为 QQ 号，群聊为 `group_<群号>_<QQ号>`）。
+群里 @ 机器人说「状态」，或私聊发 `/r 1d6`，能正常回复即自检通过。
 
-- 私聊已实测通过（2026-11-06 00:28，QQ 1376009859）。
-- 群 `1121562905 测试跑团`：机器人已被邀请入群，出站消息已验证（HTTP API `send_group_msg` 返回 `retcode:0`）。
+- 历史实测：私聊（2026-11-06，QQ 1376009859）与测试群出站消息均已验证；当前通道为官方 QQ 机器人 + DeepseekHarness。
 
 ## 规则引擎
 
@@ -99,7 +98,7 @@ nexus-bot/
 | `/认领 火炬` | 领走一张，写入 `easy_cards`（同一人重复认领会覆盖） |
 | `/check 手枪 dv=15` | 有简易版卡时走 `1d10+属性+技能 > DV`；没有则走 V3 卡或演示卡 |
 
-战斗增补（命中部位/全自动/压制/AP/锐器/EV/简化 IP）见 `rules/cpr_easy/docs/11-战斗增补（V3移植）.md`。
+战斗增补（命中部位/全自动/压制/AP/锐器/EV/简化 IP）已随 Easy 线归档到 `_archive/cpr_easy/docs/`。
 
 ### 专长与天赋（方案 B）（已退役）
 
